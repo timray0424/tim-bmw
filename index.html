@@ -146,7 +146,7 @@ header .btn.ghost{background:rgba(5,18,32,.38);backdrop-filter:blur(3px)}
 /*ui-polish-20261221*/
 header .tag{display:inline-block;border:1px solid rgba(159,195,232,.55);background:rgba(5,18,32,.38);padding:6px 14px;border-radius:999px;backdrop-filter:blur(3px)}
 header p{font-size:17px}
-.mainnav{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:10px;margin-top:24px;max-width:1020px}
+.mainnav{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:10px;margin-top:24px;max-width:1020px}
 .mainnav .btn{margin:0;padding:15px 6px;text-align:center;border-radius:14px;font-size:15px;font-weight:800;letter-spacing:.05em;white-space:nowrap;background:rgba(255,255,255,.10);border:1px solid rgba(159,195,232,.55);backdrop-filter:blur(4px);transition:transform .16s,background .16s,box-shadow .16s}
 .mainnav .btn:hover{transform:translateY(-2px);background:rgba(255,255,255,.20)}
 .mainnav .btn.primary{background:#1c69d4;border-color:#1c69d4;box-shadow:0 8px 22px rgba(28,105,212,.42)}
@@ -175,7 +175,7 @@ input[type=month]{-webkit-appearance:none;appearance:none;min-width:0;width:100%
 <header><div class="wrap"><div class="tag">BMW PREMIUM SELECTION</div>
 <h1>陳廷睿｜台北鎔德<br>原廠認證中古車</h1>
 <p>內湖行善路賞車。每一台都標年份、里程、價格與認證別，看中哪台直接 LINE 或打給我，我先幫你確認車況與在庫，再約時間，不用盲目跑一趟。</p>
-<nav class="mainnav" aria-label="主要功能"><a class="btn gold" href="#cats" onclick="showHome(event)">看現車</a><a class="btn ghost" href="#new" onclick="showPage('new',event)">新進車輛</a><a class="btn ghost" href="#estimate" onclick="showEstimate(event)">愛車免費估價</a><a class="btn ghost" href="#loan" onclick="showPage('loan',event)">車貸試算</a><a class="btn ghost" href="https://haopai.tw" target="_blank" rel="noopener">車牌快選</a><a class="btn ghost" href="#faq" onclick="showPage('faq',event)">買車前先搞懂</a><a class="btn ghost" href="#about" onclick="showPage('about',event)">關於廷睿</a></nav>
+<nav class="mainnav" aria-label="主要功能"><a class="btn gold" href="#cats" onclick="showHome(event)">看現車</a><a class="btn ghost" href="#new" onclick="showPage('new',event)">新進車輛</a><a class="btn ghost" href="#alert" onclick="showPage('alert',event)">預約找車</a><a class="btn ghost" href="#estimate" onclick="showEstimate(event)">愛車免費估價</a><a class="btn ghost" href="#loan" onclick="showPage('loan',event)">車貸試算</a><a class="btn ghost" href="https://haopai.tw" target="_blank" rel="noopener">車牌快選</a><a class="btn ghost" href="#faq" onclick="showPage('faq',event)">買車前先搞懂</a><a class="btn ghost" href="#about" onclick="showPage('about',event)">關於廷睿</a></nav>
 <div class="stats"><div><b id="statTotal">70</b><span>鎔德現車（台）</span></div><div><b>360°</b><span>原廠檢測</span></div><div><b>12 個月</b><span>BPS 保固</span></div></div>
 </div></header>
 
@@ -192,6 +192,21 @@ input[type=month]{-webkit-appearance:none;appearance:none;min-width:0;width:100%
 
 <section id="new" style="display:none"><div class="wrap"><button type="button" class="backbtn" onclick="showHome()">← 回首頁看現車</button><h2>新進車輛</h2><p class="sub">台北鎔德最新上架車輛，依上架順序排列，已收訂不列入。資料更新於 <span id="updNew">2026-12-21</span>，實際車況與價格以實車及正式合約為準。</p><p class="sub" id="newCount"></p><div class="grid" id="newGrid"></div><p style="margin-top:26px"><a class="btn" href="#cars" onclick="showAllCars(event)">看全部現車</a><a class="btn line" href="https://line.me/R/oaMessage/%40bmw.tim/?%E5%BB%B7%E7%9D%BF%E6%82%A8%E5%A5%BD%EF%BC%8C%E6%88%91%E6%83%B3%E8%A9%A2%E5%95%8F%E6%96%B0%E9%80%B2%E8%BB%8A%E8%BC%9B%E3%80%82" target="_blank" rel="noopener"><span class="line-badge">LINE</span>LINE 問新進車輛</a></p></div></section>
 
+<section id="alert" style="background:#eaf0f6;display:none"><div class="wrap"><button type="button" class="backbtn" onclick="showHome()">← 回首頁看現車</button><h2>預約找車</h2><p class="sub">現在沒有你要的車？留下條件，有符合的新車上架，廷睿第一時間用 LINE 通知你。名額有限，依預約順序優先提醒。</p>
+<div class="rsv sellcard"><h3>告訴我你要找的車</h3><p class="hint">填好後按「用 LINE 傳給廷睿」，預約條件會自動帶入官方 LINE 對話框，按送出即可。資料不會上傳到網站，只會出現在你自己的 LINE 訊息裡。</p>
+<div class="row2"><div><label>車系</label><select id="alertSeries"><option value="">不限車系</option><option value="1">1 系列</option><option value="2">2 系列</option><option value="3">3 系列</option><option value="4">4 系列</option><option value="5">5 系列</option><option value="M">M 系列</option><option value="X1">X1</option><option value="X2">X2</option><option value="X3">X3</option><option value="X4">X4</option><option value="X5">X5</option><option value="X6">X6</option><option value="i4">i4</option><option value="i5">i5</option><option value="iX1">iX1</option><option value="iX2">iX2</option></select></div>
+<div><label>車型關鍵字（選填）</label><input id="alertKw" placeholder="例：320i、X3、Touring"></div></div>
+<div class="row2"><div><label>年份（出廠，選填）</label><select id="alertYear"><option value="">不限年份</option><option value="2025">2025 年後</option><option value="2024">2024 年後</option><option value="2023">2023 年後</option><option value="2022">2022 年後</option><option value="2021">2021 年後</option><option value="2020">2020 年後</option></select></div>
+<div><label>預算上限（萬元，選填）</label><input id="alertBudget" type="number" inputmode="numeric" min="0" placeholder="例：150"></div></div>
+<div class="row2"><div><label>里程上限（km，選填）</label><input id="alertKm" type="number" inputmode="numeric" min="0" placeholder="例：50000"></div>
+<div><label>車色（選填）</label><input id="alertColor" placeholder="例：白色、黑色"></div></div>
+<div class="row2"><div><label>怎麼稱呼你 *</label><input id="alertName" autocomplete="name" placeholder="例：王先生"></div>
+<div><label>手機（選填）</label><input id="alertPhone" type="tel" autocomplete="tel" placeholder="09xx-xxx-xxx"></div></div>
+<label>其他需求（選填）</label><textarea id="alertNote" rows="2" placeholder="例：要 M Sport、要有天窗、舊車想換購"></textarea>
+<p class="err" id="alertErr"></p>
+<div id="alertMatch" style="margin-top:14px"></div>
+<div class="acts"><button type="button" class="btn line" onclick="alertLine(this)"><span class="line-badge">LINE</span>用 LINE 傳給廷睿（訊息已帶好）</button><button type="button" class="btn ghost" onclick="alertCheck()">先看現在有沒有符合的</button></div>
+</div></div></section>
 <section id="estimate" style="background:#eaf0f6;display:none"><div class="wrap"><button type="button" class="backbtn" onclick="showHome()">← 回首頁看現車</button><h2>愛車免費估價</h2><p class="sub">舊換新先知道行情，再決定怎麼換。不限品牌，估價不綁買車。</p>
 <div class="steps"><div class="step"><b>1</b><h3>告訴我車況</h3><p>打電話或傳訊息給我：品牌車型、年份、里程、有無事故，60 秒講完。</p></div>
 <div class="step"><b>2</b><h3>我回你區間</h3><p>依車況與行情先給價格區間，不用先跑一趟、不用留一堆個資。</p></div>
@@ -594,16 +609,22 @@ function renderNew(){
  <div class="price">${c.price} <small>萬元</small></div></div></div>`).join('')||'<p>目前沒有新進車輛，打給我幫你找。</p>';
 }
 renderNew();
+function alertCond(){return{series:$('alertSeries').value,kw:$('alertKw').value.trim(),year:+$('alertYear').value||0,budget:Math.max(0,+$('alertBudget').value||0),km:Math.max(0,+$('alertKm').value||0),color:$('alertColor').value.trim(),name:$('alertName').value.trim(),phone:$('alertPhone').value.trim(),note:$('alertNote').value.trim()}}
+function alertMatchCar(c,v){if(v.series&&c.series_name!=v.series)return false;if(v.kw&&!(c.series_name+' '+carName(c)+' '+(c.kit_name||'')).toLowerCase().includes(v.kw.toLowerCase()))return false;if(v.year&&c.fac_year<v.year)return false;if(v.budget&&c.price>v.budget)return false;if(v.km&&c.mileage>v.km)return false;if(v.color&&!(c.color_name||'').includes(v.color)&&!(c.color_category_name||'').includes(v.color.replace('色','')))return false;return true}
+function alertValidate(v){let err='';if(!v.series&&!v.kw)err='請至少選車系或填車型關鍵字，我才知道要幫你找什麼車。';else if(!v.name)err='請填怎麼稱呼你。';else if(v.phone&&!/^09\d{8}$/.test(v.phone.replace(/[-\s]/g,'')))err='手機號碼格式不對，請填 09 開頭 10 碼，或留空。';let e=$('alertErr');e.textContent=err;e.style.display=err?'block':'none';return !err}
+function alertCheck(){let v=alertCond();if(!alertValidate(v))return[];let list=cars.filter(c=>alertMatchCar(c,v));let box=$('alertMatch');if(list.length){box.innerHTML='<div class="carline">現在就有 '+list.length+' 台符合，先看看：<br>'+list.slice(0,6).map(c=>'<a href="#car-'+c.id+'" onclick="detail('+c.id+');return false" style="color:#14509e;font-weight:800">'+c.fac_year+' '+carName(c)+'・'+c.price+' 萬'+((c.status_name=='已預訂'||c.status==7)?'（已收訂）':'')+'</a>').join('<br>')+(list.length>6?'<br>…還有 '+(list.length-6)+' 台':'')+'<br>沒有喜歡的也可以照樣預約，有新車我再通知你。</div>'}else{box.innerHTML='<div class="carline">現在還沒有完全符合的車，按下方 LINE 送出預約，有符合的新車上架我第一時間通知你。</div>'}return list}
+function alertText(v){let L=['[預約找車] 廷睿您好，我想預約找車，有符合的新車請通知我。','','稱呼　'+v.name];if(v.phone)L.push('手機　'+v.phone);L.push('車系　'+(v.series?seriesLabel(v.series):'不限'));if(v.kw)L.push('車型　'+v.kw);if(v.year)L.push('年份　'+v.year+' 年後');if(v.budget)L.push('預算　'+v.budget+' 萬元以內');if(v.km)L.push('里程　'+v.km.toLocaleString()+' km 以內');if(v.color)L.push('車色　'+v.color);if(v.note)L.push('其他需求　'+v.note);return L.join('\n')}
+function alertLine(btn){let v=alertCond();if(!alertValidate(v))return;alertCheck();openLineMsg(alertText(v),btn)}
 function showPage(id,e){if(e)e.preventDefault();
- ['cats','cars','new','estimate','loan','faq','about'].forEach(x=>{let el=$(x);if(el)el.style.display=(x==id?'block':'none')});
+ ['cats','cars','new','alert','estimate','loan','faq','about'].forEach(x=>{let el=$(x);if(el)el.style.display=(x==id?'block':'none')});
  history.replaceState(null,'','#'+id);
  if(id=='new'){setTimeout(()=>$('new').scrollIntoView({behavior:'smooth',block:'start'}),60)}else{window.scrollTo({top:0,behavior:'smooth'})}}
 function showEstimate(e){showPage('estimate',e);}
-function showAllCars(e){if(e)e.preventDefault();['cats','cars'].forEach(id=>{let el=$(id);if(el)el.style.display=''});['new','estimate','loan','faq','about'].forEach(id=>{let el=$(id);if(el)el.style.display='none'});history.replaceState(null,'','#cars');selectSeries('__all');}
+function showAllCars(e){if(e)e.preventDefault();['cats','cars'].forEach(id=>{let el=$(id);if(el)el.style.display=''});['new','alert','estimate','loan','faq','about'].forEach(id=>{let el=$(id);if(el)el.style.display='none'});history.replaceState(null,'','#cars');selectSeries('__all');}
 function showHome(e){if(e)e.preventDefault();
  ['cats','cars'].forEach(id=>{let el=$(id);if(el)el.style.display=''});
- ['new','estimate','loan','faq','about'].forEach(id=>{let el=$(id);if(el)el.style.display='none'});
+ ['new','alert','estimate','loan','faq','about'].forEach(id=>{let el=$(id);if(el)el.style.display='none'});
  history.replaceState(null,'','#cats');
  $('cats').scrollIntoView({behavior:'smooth',block:'start'});}
-if(['#new','#estimate','#loan','#faq','#about'].includes(location.hash))showPage(location.hash.slice(1));document.addEventListener('input',e=>{if(e.target.closest&&e.target.closest('.rsv')){['rsvErr','sellErr'].forEach(id=>{let el=$(id);if(el){el.textContent='';el.style.display='none'}})}});window.addEventListener('hashchange',()=>{if(['#new','#estimate','#loan','#faq','#about'].includes(location.hash))showPage(location.hash.slice(1));else if(location.hash=='#cats'||location.hash=='')showHome();});
+if(['#new','#alert','#estimate','#loan','#faq','#about'].includes(location.hash))showPage(location.hash.slice(1));document.addEventListener('input',e=>{if(e.target.closest&&e.target.closest('.rsv')){['rsvErr','sellErr'].forEach(id=>{let el=$(id);if(el){el.textContent='';el.style.display='none'}})}});if(/^#car-\d+$/.test(location.hash))detail(+location.hash.slice(5));window.addEventListener('hashchange',()=>{if(['#new','#alert','#estimate','#loan','#faq','#about'].includes(location.hash))showPage(location.hash.slice(1));else if(/^#car-\d+$/.test(location.hash))detail(+location.hash.slice(5));else if(location.hash=='#cats'||location.hash=='')showHome();});
 </script></body></html>
