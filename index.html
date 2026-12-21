@@ -194,12 +194,12 @@ input[type=month]{-webkit-appearance:none;appearance:none;min-width:0;width:100%
 
 <section id="alert" style="background:#eaf0f6;display:none"><div class="wrap"><button type="button" class="backbtn" onclick="showHome()">← 回首頁看現車</button><h2>預約找車</h2><p class="sub">現在沒有你要的車？留下條件，有符合的新車上架，廷睿第一時間用 LINE 通知你。名額有限，依預約順序優先提醒。</p>
 <div class="rsv sellcard"><h3>告訴我你要找的車</h3><p class="hint">填好後按「用 LINE 傳給廷睿」，預約條件會自動帶入官方 LINE 對話框，按送出即可。資料不會上傳到網站，只會出現在你自己的 LINE 訊息裡。</p>
-<div class="row2"><div><label>車系</label><select id="alertSeries"><option value="">不限車系</option><option value="1">1 系列</option><option value="2">2 系列</option><option value="3">3 系列</option><option value="4">4 系列</option><option value="5">5 系列</option><option value="M">M 系列</option><option value="X1">X1</option><option value="X2">X2</option><option value="X3">X3</option><option value="X4">X4</option><option value="X5">X5</option><option value="X6">X6</option><option value="i4">i4</option><option value="i5">i5</option><option value="iX1">iX1</option><option value="iX2">iX2</option></select></div>
-<div><label>車型關鍵字（選填）</label><input id="alertKw" placeholder="例：320i、X3、Touring"></div></div>
-<div class="row2"><div><label>年份（出廠，選填）</label><select id="alertYear"><option value="">不限年份</option><option value="2025">2025 年後</option><option value="2024">2024 年後</option><option value="2023">2023 年後</option><option value="2022">2022 年後</option><option value="2021">2021 年後</option><option value="2020">2020 年後</option></select></div>
-<div><label>預算上限（萬元，選填）</label><input id="alertBudget" type="number" inputmode="numeric" min="0" placeholder="例：150"></div></div>
-<div class="row2"><div><label>里程上限（km，選填）</label><input id="alertKm" type="number" inputmode="numeric" min="0" placeholder="例：50000"></div>
-<div><label>車色（選填）</label><input id="alertColor" placeholder="例：白色、黑色"></div></div>
+<div class="row2"><div><label>車系 *</label><select id="alertSeries"><option value="">請選擇車系</option><option value="1">1 系列</option><option value="2">2 系列</option><option value="3">3 系列</option><option value="4">4 系列</option><option value="5">5 系列</option><option value="M">M 系列</option><option value="X1">X1</option><option value="X2">X2</option><option value="X3">X3</option><option value="X4">X4</option><option value="X5">X5</option><option value="X6">X6</option><option value="i4">i4</option><option value="i5">i5</option><option value="iX1">iX1</option><option value="iX2">iX2</option></select></div>
+<div><label>車型關鍵字 *</label><input id="alertKw" placeholder="例：320i、X3、Touring"></div></div>
+<div class="row2"><div><label>年份（出廠）*</label><select id="alertYear"><option value="">請選擇年份</option><option value="2025">2025 年後</option><option value="2024">2024 年後</option><option value="2023">2023 年後</option><option value="2022">2022 年後</option><option value="2021">2021 年後</option><option value="2020">2020 年後</option></select></div>
+<div><label>預算上限（萬元）*</label><input id="alertBudget" type="number" inputmode="numeric" min="0" placeholder="例：150"></div></div>
+<div class="row2"><div><label>里程上限（km）*</label><input id="alertKm" type="number" inputmode="numeric" min="0" placeholder="例：50000"></div>
+<div><label>車色 *</label><input id="alertColor" placeholder="例：白色、黑色"></div></div>
 <div class="row2"><div><label>怎麼稱呼你 *</label><input id="alertName" autocomplete="name" placeholder="例：王先生"></div>
 <div><label>手機（選填）</label><input id="alertPhone" type="tel" autocomplete="tel" placeholder="09xx-xxx-xxx"></div></div>
 <label>其他需求（選填）</label><textarea id="alertNote" rows="2" placeholder="例：要 M Sport、要有天窗、舊車想換購"></textarea>
@@ -493,7 +493,7 @@ function rsvSubmit(show=true){
  if(!v.trade)err='請先選是否有換購需求。';
  else if(v.trade=='有'&&!v.oldBrand)err='有換購需求的話，請填現有車款品牌，估價會更準。';
  else if(!v.last||!v.first||!v.gender)err='請填姓氏、名字、性別與手機號碼。';
- else if(!/^09\d{8}$/.test(v.phone.replace(/[-\s]/g,'')))err='手機號碼格式不對，請填 09 開頭 10 碼。';
+ else if(v.phone&&!/^09\d{8}$/.test(v.phone.replace(/[-\s]/g,'')))err='手機號碼格式不對，請填 09 開頭 10 碼，或留空。';
  else if(v.email&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.email))err='E-mail 格式不對。';
  let e=$('rsvErr');e.textContent=err;e.style.display=err?'block':'none';
  if(err){e.scrollIntoView({behavior:'smooth',block:'center'});return ''}
@@ -611,7 +611,7 @@ function renderNew(){
 renderNew();
 function alertCond(){return{series:$('alertSeries').value,kw:$('alertKw').value.trim(),year:+$('alertYear').value||0,budget:Math.max(0,+$('alertBudget').value||0),km:Math.max(0,+$('alertKm').value||0),color:$('alertColor').value.trim(),name:$('alertName').value.trim(),phone:$('alertPhone').value.trim(),note:$('alertNote').value.trim()}}
 function alertMatchCar(c,v){if(v.series&&c.series_name!=v.series)return false;if(v.kw&&!(c.series_name+' '+carName(c)+' '+(c.kit_name||'')).toLowerCase().includes(v.kw.toLowerCase()))return false;if(v.year&&c.fac_year<v.year)return false;if(v.budget&&c.price>v.budget)return false;if(v.km&&c.mileage>v.km)return false;if(v.color&&!(c.color_name||'').includes(v.color)&&!(c.color_category_name||'').includes(v.color.replace('色','')))return false;return true}
-function alertValidate(v){let err='';if(!v.series&&!v.kw)err='請至少選車系或填車型關鍵字，我才知道要幫你找什麼車。';else if(!v.name)err='請填怎麼稱呼你。';else if(v.phone&&!/^09\d{8}$/.test(v.phone.replace(/[-\s]/g,'')))err='手機號碼格式不對，請填 09 開頭 10 碼，或留空。';let e=$('alertErr');e.textContent=err;e.style.display=err?'block':'none';return !err}
+function alertValidate(v){let miss=[];if(!v.series)miss.push('車系');if(!v.kw)miss.push('車型關鍵字');if(!v.year)miss.push('年份');if(!v.budget)miss.push('預算上限');if(!v.km)miss.push('里程上限');if(!v.color)miss.push('車色');if(!v.name)miss.push('怎麼稱呼你');let err='';if(miss.length)err='還沒填：'+miss.join('、')+'（手機與「其他需求」可以留空）';else if(!/^09\d{8}$/.test(v.phone.replace(/[-\s]/g,'')))err='手機號碼格式不對，請填 09 開頭 10 碼。';let e=$('alertErr');e.textContent=err;e.style.display=err?'block':'none';return !err}
 function alertCheck(){let v=alertCond();if(!alertValidate(v))return[];let list=cars.filter(c=>alertMatchCar(c,v));let box=$('alertMatch');if(list.length){box.innerHTML='<div class="carline">現在就有 '+list.length+' 台符合，先看看：<br>'+list.slice(0,6).map(c=>'<a href="#car-'+c.id+'" onclick="detail('+c.id+');return false" style="color:#14509e;font-weight:800">'+c.fac_year+' '+carName(c)+'・'+c.price+' 萬'+((c.status_name=='已預訂'||c.status==7)?'（已收訂）':'')+'</a>').join('<br>')+(list.length>6?'<br>…還有 '+(list.length-6)+' 台':'')+'<br>沒有喜歡的也可以照樣預約，有新車我再通知你。</div>'}else{box.innerHTML='<div class="carline">現在還沒有完全符合的車，按下方 LINE 送出預約，有符合的新車上架我第一時間通知你。</div>'}return list}
 function alertText(v){let L=['[預約找車] 廷睿您好，我想預約找車，有符合的新車請通知我。','','稱呼　'+v.name];if(v.phone)L.push('手機　'+v.phone);L.push('車系　'+(v.series?seriesLabel(v.series):'不限'));if(v.kw)L.push('車型　'+v.kw);if(v.year)L.push('年份　'+v.year+' 年後');if(v.budget)L.push('預算　'+v.budget+' 萬元以內');if(v.km)L.push('里程　'+v.km.toLocaleString()+' km 以內');if(v.color)L.push('車色　'+v.color);if(v.note)L.push('其他需求　'+v.note);return L.join('\n')}
 function alertLine(btn){let v=alertCond();if(!alertValidate(v))return;alertCheck();openLineMsg(alertText(v),btn)}
