@@ -302,7 +302,7 @@ input[type=month]{-webkit-appearance:none;appearance:none;min-width:0;width:100%
 <footer><div class="wrap"><b style="color:#fff">陳廷睿｜台北鎔德 原廠認證中古車銷售顧問</b><br>
 114 台北市內湖區行善路 48 巷 15 號（內湖中古車展示中心）<br>
 行動電話 0975-827-922・展示中心 (02) 2791-2558・<a href="https://line.me/R/ti/p/%40bmw.tim" target="_blank" rel="noopener" style="color:#7ee2a8;font-weight:800">加官方 LINE @bmw.tim</a>・<a href="https://haopai.tw" target="_blank" rel="noopener" style="color:#9fc3e8;font-weight:800">車牌快選 haopai.tw</a><br>
-車源資料來源：BMW BPS 原廠認證中古車官方網站（bps.bmw.com.tw），僅供參考，實際以實車與正式合約為準。本站為銷售顧問個人頁面，非 BMW 官方網站。</div></footer>
+車源資料來源：BMW BPS 原廠認證中古車官方網站（bps.bmw.com.tw），僅供參考，實際以實車與正式合約為準。本站為銷售顧問個人頁面，非 BMW 官方網站。<br>© 2026 陳廷睿 tim-bmw.com・本站文字與排版未經同意請勿轉載複製。</div></footer>
 <div class="callbar"><a class="line" href="https://line.me/R/oaMessage/%40bmw.tim/?%E5%BB%B7%E7%9D%BF%E6%82%A8%E5%A5%BD%EF%BC%8C%E6%88%91%E6%83%B3%E8%A9%A2%E5%95%8F%20BMW%20PO%20%E8%BB%8A%E3%80%82" target="_blank" rel="noopener"><span class="line-badge">LINE</span>LINE 直接問廷睿</a><a href="tel:0975827922">打電話</a></div>
 <div class="modal" id="modal"><div class="box" id="modalBox"></div></div>
 <script>
@@ -533,7 +533,7 @@ function detail(id){let c=cars.find(x=>x.id==id);if(!c)return;
  </div></div>
  ${reserved?'':'<div class="detail-form">'+reserveForm(c)+'</div>'}`;
  $('modal').style.display='block';$('modal').scrollTop=0;document.body.style.overflow='hidden';}
-function closeModal(){$('modal').style.display='none';document.body.style.overflow='';}
+function closeModal(){$('modal').style.display='none';document.body.style.overflow='';if(/^#car-\d+$/.test(location.hash))history.replaceState(null,'',location.pathname+location.search);}
 $('modal').addEventListener('click',e=>{if(e.target.id=='modal')closeModal()});
 document.addEventListener('keydown',e=>{if($('modal').style.display!='block')return;if(e.key=='ArrowLeft')galMove(-1);if(e.key=='ArrowRight')galMove(1);if(e.key=='Escape')closeModal()});
 function sellText(v){
@@ -557,9 +557,8 @@ function sellSubmit(show=true){
  let v={brand:g('sellBrand'),model:g('sellModel'),color:g('sellColor'),fac:g('sellFac'),lic:g('sellLic'),km:g('sellKm'),
   last:g('sellLast'),first:g('sellFirst'),gender:g('sellGender'),phone:g('sellPhone'),email:g('sellEmail'),
   how:g('sellHow'),when:g('sellWhen'),note:g('sellNote')};
- let err='';
- if(!v.brand||!v.model)err='請填現有車款品牌與車款，估價才有依據。';
- else if(!v.last||!v.first||!v.gender)err='請填姓氏、名字與性別。';
+ let err='';let miss=[];if(!v.brand)miss.push('現有車款品牌');if(!v.model)miss.push('現有車款');if(!v.last)miss.push('姓氏');if(!v.first)miss.push('名字');if(!v.gender)miss.push('性別');if(!v.phone)miss.push('手機號碼');
+ if(miss.length)err='還沒填：'+miss.join('、');
  else if(!/^09\d{8}$/.test(v.phone.replace(/[-\s]/g,'')))err='手機號碼格式不對，請填 09 開頭 10 碼。';
  else if(v.email&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.email))err='E-mail 格式不對。';
  let e=$('sellErr');e.textContent=err;e.style.display=err?'block':'none';
@@ -615,6 +614,7 @@ function alertValidate(v){let miss=[];if(!v.series)miss.push('車系');if(!v.kw)
 function alertCheck(){let v=alertCond();if(!alertValidate(v))return[];let list=cars.filter(c=>alertMatchCar(c,v));let box=$('alertMatch');if(list.length){box.innerHTML='<div class="carline">現在就有 '+list.length+' 台符合，先看看：<br>'+list.slice(0,6).map(c=>'<a href="#car-'+c.id+'" onclick="detail('+c.id+');return false" style="color:#14509e;font-weight:800">'+c.fac_year+' '+carName(c)+'・'+c.price+' 萬'+((c.status_name=='已預訂'||c.status==7)?'（已收訂）':'')+'</a>').join('<br>')+(list.length>6?'<br>…還有 '+(list.length-6)+' 台':'')+'<br>沒有喜歡的也可以照樣預約，有新車我再通知你。</div>'}else{box.innerHTML='<div class="carline">現在還沒有完全符合的車，按下方 LINE 送出預約，有符合的新車上架我第一時間通知你。</div>'}return list}
 function alertText(v){let L=['[預約找車] 廷睿您好，我想預約找車，有符合的新車請通知我。','','稱呼　'+v.name];if(v.phone)L.push('手機　'+v.phone);L.push('車系　'+(v.series?seriesLabel(v.series):'不限'));if(v.kw)L.push('車型　'+v.kw);if(v.year)L.push('年份　'+v.year+' 年後');if(v.budget)L.push('預算　'+v.budget+' 萬元以內');if(v.km)L.push('里程　'+v.km.toLocaleString()+' km 以內');if(v.color)L.push('車色　'+v.color);if(v.note)L.push('其他需求　'+v.note);return L.join('\n')}
 function alertLine(btn){let v=alertCond();if(!alertValidate(v))return;alertCheck();openLineMsg(alertText(v),btn)}
+document.addEventListener('input',e=>{if(e.target.closest&&e.target.closest('#alert')){let er=$('alertErr');if(er)er.style.display='none'}});
 function showPage(id,e){if(e)e.preventDefault();
  ['cats','cars','new','alert','estimate','loan','faq','about'].forEach(x=>{let el=$(x);if(el)el.style.display=(x==id?'block':'none')});
  history.replaceState(null,'','#'+id);
