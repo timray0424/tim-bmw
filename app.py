@@ -103,10 +103,13 @@ def _headers(resp):
     resp.headers.setdefault(
         "Content-Security-Policy",
         "default-src 'self'; "
-        "img-src 'self' data: https://bps.bmw.com.tw; "
+        "img-src 'self' data: https://bps.bmw.com.tw "
+        "https://www.google-analytics.com https://www.googletagmanager.com; "
         "style-src 'self' 'unsafe-inline'; "
-        "script-src 'self' 'unsafe-inline'; "
-        "font-src 'self' data:; connect-src 'self'; "
+        "script-src 'self' 'unsafe-inline' https://www.googletagmanager.com; "
+        "font-src 'self' data:; "
+        "connect-src 'self' https://www.google-analytics.com "
+        "https://region1.google-analytics.com https://www.googletagmanager.com; "
         "frame-ancestors 'self'; base-uri 'self'; object-src 'none'; "
         "form-action 'self'",
     )
