@@ -397,7 +397,7 @@ function openLineMsg(text,btn){copyText(text);if(btn){let old=btn.innerHTML;btn.
 function copyAndLine(id,btn){openLineMsg($(id).value,btn)}
 function sellLine(btn){let text=sellSubmit(false);if(text)openLineMsg(text,btn)}
 function rsvLine(btn){let text=rsvSubmit(false);if(text)openLineMsg(text,btn)}
-function carLine(btn){let c=rsvCar;if(!c)return;openLineMsg('[詢問車款] '+c.fac_year+' BMW '+carName(c)+'（'+c.price+' 萬元）\n車輛編號 '+c.no+'・原廠代碼 '+(c.source_no||'—')+'\n官方頁 https://bps.bmw.com.tw/info/'+c.id+'\n廷睿您好，我想確認這台還在不在，並了解車況與賞車時間。',btn)}
+function carLine(btn){let c=rsvCar;if(!c)return;let rsv=(c.status_name=='已預訂'||c.status==7);openLineMsg((rsv?'[已收訂・問同款] ':'[詢問車款] ')+c.fac_year+' BMW '+carName(c)+'（'+c.price+' 萬元）\n車輛編號 '+c.no+'・原廠代碼 '+(c.source_no||'—')+'\n官方頁 https://bps.bmw.com.tw/info/'+c.id+(rsv?'\n廷睿您好，這台已收訂，我想找同款或類似車款，請幫我留意。':'\n廷睿您好，我想確認這台還在不在，並了解車況與賞車時間。'),btn)}
 function loanLine(btn){let P=Math.max(0,+$('amt').value||0),ra=Math.max(0,+$('realRate').value||0),n=Math.min(120,Math.max(0,Math.floor(+$('term').value||0)));let text='[車貸試算] 廷睿您好，我想確認貸款條件。';if(P&&n){let c=loanCalc(P,ra,n);text+='\n申貸 NT$ '+fmt(P)+' 元・'+n+' 期・實質利率 '+ra+'%\n預估月付 NT$ '+fmt(c.monthly)+' 元・總利息 NT$ '+fmt(c.interest)+' 元'}openLineMsg(text,btn)}
 function ym(v){if(!v)return'無';let a=v.split('-');return a[0]+'/'+(+a[1])}
 function reserveForm(c){
@@ -495,7 +495,7 @@ function rsvCopy(btn){
  else{document.execCommand('copy');done()}
 }
 function detail(id){let c=cars.find(x=>x.id==id);if(!c)return;
- galPhotos=(c.photos&&c.photos.length?c.photos:[c.photo]);galIdx=0;galName=c.model_name;rsvCar=c;
+ galPhotos=(c.photos&&c.photos.length?c.photos:[c.photo]);galIdx=0;galName=c.model_name;rsvCar=c;let reserved=(c.status_name=='已預訂'||c.status==7);
  $('modalBox').innerHTML=`<button class="close" onclick="closeModal()" aria-label="關閉">×</button>
  <div class="detail-grid">
  <div class="detail-media"><div class="gallery">
@@ -513,10 +513,10 @@ function detail(id){let c=cars.find(x=>x.id==id);if(!c)return;
  <tr><td>里程</td><td>${Math.round(c.mileage).toLocaleString()} km</td></tr><tr><td>排氣量／動力</td><td>${c.displacement} c.c.・${c.model_engine}・${c.transmission}</td></tr>
  <tr><td>套件／車色</td><td>${c.kit_name||'—'}・${c.color_name}</td></tr><tr><td>狀態</td><td>${c.status_name=='已預訂'?'已收訂':c.status_name}</td></tr>
  <tr><td>賞車據點</td><td>${c.show_name} ${c.store}（${c.county}${c.district}${c.address}）</td></tr></table>
- <div class="detail-cta"><button type="button" class="btn" onclick="rsvOpen()">預約賞車</button><button type="button" class="btn line" style="border:0;cursor:pointer;font:inherit" onclick="carLine(this)"><span class="line-badge">LINE</span>LINE 問這台</button><a class="btn tel" href="tel:0975827922">打給廷睿看這台</a></div>
- <p class="detail-note">共 ${galPhotos.length} 張實車照片，可左右滑動或點縮圖看。想看這台，點「LINE 問這台」會開啟官方 LINE，車款資訊已自動填好，按送出即可，第一次使用會先加好友；也可以先打給我確認在庫與車況，我把檢測與保固內容備好等你。官方詳情也可查證：<a href="https://bps.bmw.com.tw/info/${c.id}" target="_blank" rel="noopener">BPS 官方頁 ↗</a></p>
+ <div class="detail-cta">${reserved?'':'<button type="button" class="btn" onclick="rsvOpen()">預約賞車</button>'}<button type="button" class="btn line" style="border:0;cursor:pointer;font:inherit" onclick="carLine(this)"><span class="line-badge">LINE</span>${reserved?'LINE 問同款':'LINE 問這台'}</button></div>
+ <p class="detail-note">共 ${galPhotos.length} 張實車照片，可左右滑動或點縮圖看。${reserved?'這台已收訂。想找同款或類似車款，點「LINE 問同款」傳訊息給我，我幫你找。':'想看這台，點「LINE 問這台」會開啟官方 LINE，車款資訊已自動填好，按送出即可，第一次使用會先加好友；我會先確認在庫與車況，把檢測與保固內容備好等你。'}官方詳情也可查證：<a href="https://bps.bmw.com.tw/info/${c.id}" target="_blank" rel="noopener">BPS 官方頁 ↗</a></p>
  </div></div>
- <div class="detail-form">${reserveForm(c)}</div>`;
+ ${reserved?'':'<div class="detail-form">'+reserveForm(c)+'</div>'}`;
  $('modal').style.display='block';$('modal').scrollTop=0;document.body.style.overflow='hidden';}
 function closeModal(){$('modal').style.display='none';document.body.style.overflow='';}
 $('modal').addEventListener('click',e=>{if(e.target.id=='modal')closeModal()});
