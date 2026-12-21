@@ -18,7 +18,7 @@ section{padding:44px 0}h2{font-size:26px;margin:0 0 6px}.sub{color:#5a6b7a;margi
 .card{background:#fff;border-radius:16px;overflow:hidden;box-shadow:0 2px 12px rgba(10,30,50,.08);cursor:pointer}
 .card img{width:100%;height:200px;object-fit:cover;background:#dde5ec}.card .bd{padding:16px}
 .badge{display:inline-block;font-size:12px;padding:3px 10px;border-radius:999px;background:#e8f1fb;color:#14509e;font-weight:700}
-.badge.promo{background:#fdecec;color:#b3261e}.badge.reserved{background:#b3261e;color:#fff}.reserved-tag{position:absolute;left:10px;top:10px;background:#b3261e;color:#fff;font-size:13px;font-weight:800;padding:5px 12px;border-radius:999px;box-shadow:0 2px 8px rgba(0,0,0,.25);letter-spacing:.05em}.card h3{margin:8px 0 4px;font-size:19px}.meta{color:#5a6b7a;font-size:14px;line-height:1.7}
+.badge.promo{background:#fdecec;color:#b3261e}.badge.new{background:#0b1520;color:#d8b978;border:1px solid #b9975b}.badge.reserved{background:#b3261e;color:#fff}.reserved-tag{position:absolute;left:10px;top:10px;background:#b3261e;color:#fff;font-size:13px;font-weight:800;padding:5px 12px;border-radius:999px;box-shadow:0 2px 8px rgba(0,0,0,.25);letter-spacing:.05em}.card h3{margin:8px 0 4px;font-size:19px}.meta{color:#5a6b7a;font-size:14px;line-height:1.7}
 .price{font-size:24px;font-weight:800;color:#14509e;margin-top:8px}.price small{font-size:14px;color:#5a6b7a;font-weight:400}
 .steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px}.step{background:#fff;border-radius:16px;padding:22px;box-shadow:0 2px 12px rgba(10,30,50,.06)}
 .step b{font-size:30px;color:#1c69d4}.calc{background:#0b1220;border-radius:20px;padding:24px;color:#e8eef6;box-shadow:0 12px 32px rgba(10,30,50,.25);max-width:760px}
@@ -145,7 +145,7 @@ header .btn.ghost{background:rgba(5,18,32,.38);backdrop-filter:blur(3px)}
 <header><div class="wrap"><div class="tag">BMW PREMIUM SELECTION</div>
 <h1>陳廷睿｜台北鎔德<br>原廠認證中古車</h1>
 <p>內湖行善路賞車。每一台都標年份、里程、價格與認證別，看中哪台直接 LINE 或打給我，我先幫你確認車況與在庫，再約時間，不用盲目跑一趟。</p>
-<a class="btn line" href="https://line.me/R/oaMessage/%40077yxahx/?%E5%BB%B7%E7%9D%BF%E6%82%A8%E5%A5%BD%EF%BC%8C%E6%88%91%E6%83%B3%E8%A9%A2%E5%95%8F%20BMW%20PO%20%E8%BB%8A%E3%80%82" target="_blank" rel="noopener"><span class="line-badge">LINE</span>LINE 直接問廷睿</a><a class="btn" href="tel:0975827922">打給廷睿 0975-827-922</a><a class="btn ghost" href="#cats" onclick="showHome(event)">看現車</a><a class="btn ghost" href="#estimate" onclick="showEstimate(event)">愛車免費估價</a><a class="btn ghost" href="#loan" onclick="showPage('loan',event)">車貸試算</a><a class="btn ghost" href="#faq" onclick="showPage('faq',event)">買車前先搞懂</a><a class="btn ghost" href="#about" onclick="showPage('about',event)">關於廷睿</a>
+<a class="btn line" href="https://line.me/R/oaMessage/%40077yxahx/?%E5%BB%B7%E7%9D%BF%E6%82%A8%E5%A5%BD%EF%BC%8C%E6%88%91%E6%83%B3%E8%A9%A2%E5%95%8F%20BMW%20PO%20%E8%BB%8A%E3%80%82" target="_blank" rel="noopener"><span class="line-badge">LINE</span>LINE 直接問廷睿</a><a class="btn" href="tel:0975827922">打給廷睿 0975-827-922</a><a class="btn ghost" href="#cats" onclick="showHome(event)">看現車</a><a class="btn ghost" href="#new" onclick="showPage('new',event)">新進車輛</a><a class="btn ghost" href="#estimate" onclick="showEstimate(event)">愛車免費估價</a><a class="btn ghost" href="#loan" onclick="showPage('loan',event)">車貸試算</a><a class="btn ghost" href="#faq" onclick="showPage('faq',event)">買車前先搞懂</a><a class="btn ghost" href="#about" onclick="showPage('about',event)">關於廷睿</a>
 <div class="stats"><div><b id="statTotal">73</b><span>鎔德現車（台）</span></div><div><b>360°</b><span>原廠檢測</span></div><div><b>12 個月</b><span>BPS 保固</span></div></div>
 </div></header>
 
@@ -159,6 +159,8 @@ header .btn.ghost{background:rgba(5,18,32,.38);backdrop-filter:blur(3px)}
 <select id="price"><option value="">不限價格</option><option value="0-100">100 萬以下</option><option value="100-150">100–150 萬</option><option value="150-200">150–200 萬</option><option value="200-9999">200 萬以上</option></select>
 <select id="sort"><option value="new">最新上架</option><option value="plow">價格低→高</option><option value="phigh">價格高→低</option><option value="mlow">里程低→高</option></select></div>
 <p class="sub" id="count">尚未選車系</p><div class="grid" id="grid"><div class="empty" style="grid-column:1/-1">先從上方選一個車系，這裡只會顯示該類現車。<br>也可以用搜尋直接找車型。</div></div></div></section>
+
+<section id="new" style="display:none"><div class="wrap"><button type="button" class="backbtn" onclick="showHome()">← 回首頁看現車</button><h2>新進車輛</h2><p class="sub">台北鎔德最新上架車輛，依上架順序排列，已收訂不列入。資料更新於 <span id="updNew">2026-12-20</span>，實際車況與價格以實車及正式合約為準。</p><p class="sub" id="newCount"></p><div class="grid" id="newGrid"></div><p style="margin-top:26px"><a class="btn" href="#cats" onclick="showHome(event)">看全部現車</a><a class="btn line" href="https://line.me/R/oaMessage/%40077yxahx/?%E5%BB%B7%E7%9D%BF%E6%82%A8%E5%A5%BD%EF%BC%8C%E6%88%91%E6%83%B3%E8%A9%A2%E5%95%8F%E6%96%B0%E9%80%B2%E8%BB%8A%E8%BC%9B%E3%80%82" target="_blank" rel="noopener"><span class="line-badge">LINE</span>LINE 問新進車輛</a></p></div></section>
 
 <section id="estimate" style="background:#eaf0f6;display:none"><div class="wrap"><button type="button" class="backbtn" onclick="showHome()">← 回首頁看現車</button><h2>愛車免費估價</h2><p class="sub">舊換新先知道行情，再決定怎麼換。不限品牌，估價不綁買車。</p>
 <div class="steps"><div class="step"><b>1</b><h3>告訴我車況</h3><p>打電話或傳訊息給我：品牌車型、年份、里程、有無事故，60 秒講完。</p></div>
@@ -549,15 +551,26 @@ function loan(){
 function toggleOverview(){let el=$('loanOverview'),open=el.style.display==='none';el.style.display=open?'block':'none';$('overviewArrow').textContent=open?'▴':'▾'}
 $('termBtns').innerHTML=TERMS.map(t=>'<button type="button" data-term="'+t+'" onclick="document.getElementById(\'term\').value='+t+';loan()">'+t+' 期</button>').join('');
 ['amt','realRate','term'].forEach(id=>{$(id).addEventListener('input',loan);$(id).addEventListener('change',loan)});loan();
+function renderNew(){
+ let list=cars.filter(c=>!(c.status==7||c.status_name=='已收訂'||c.status_name=='已預訂')).sort((a,b)=>b.id-a.id).slice(0,12);
+ $('updNew').textContent=DATA.fetched_at;
+ $('newCount').textContent='最新上架 '+list.length+' 台，點任一台看照片與完整資料。';
+ $('newGrid').innerHTML=list.map(c=>`<div class="card" onclick="detail(${c.id})">
+ <div class="phwrap"><img loading="lazy" referrerpolicy="no-referrer" src="${photoUrl(c.photo)}" alt="${c.model_name}"><span class="phcount">${(c.photos||[c.photo]).length} 張照片</span></div>
+ <div class="bd"><span class="badge new">新進車輛</span> <span class="badge">${authName(c.authtype)}</span> ${c.status_name=='促銷中'?'<span class="badge promo">促銷車</span>':''}
+ <h3>${c.fac_year} ${c.model_name}</h3><div class="meta">${c.kit_name||''}・${c.color_name}<br>里程 ${Math.round(c.mileage).toLocaleString()} km・${c.lic_year}/${c.lic_month} 領牌<br>${c.store}</div>
+ <div class="price">${c.price} <small>萬元</small></div></div></div>`).join('')||'<p>目前沒有新進車輛，打給我幫你找。</p>';
+}
+renderNew();
 function showPage(id,e){if(e)e.preventDefault();
- ['cats','cars','estimate','loan','faq','about'].forEach(x=>{let el=$(x);if(el)el.style.display=(x==id?'block':'none')});
+ ['cats','cars','new','estimate','loan','faq','about'].forEach(x=>{let el=$(x);if(el)el.style.display=(x==id?'block':'none')});
  history.replaceState(null,'','#'+id);
- window.scrollTo({top:0,behavior:'smooth'});}
+ if(id=='new'){setTimeout(()=>$('new').scrollIntoView({behavior:'smooth',block:'start'}),60)}else{window.scrollTo({top:0,behavior:'smooth'})}}
 function showEstimate(e){showPage('estimate',e);}
 function showHome(e){if(e)e.preventDefault();
  ['cats','cars'].forEach(id=>{let el=$(id);if(el)el.style.display=''});
- ['estimate','loan','faq','about'].forEach(id=>{let el=$(id);if(el)el.style.display='none'});
+ ['new','estimate','loan','faq','about'].forEach(id=>{let el=$(id);if(el)el.style.display='none'});
  history.replaceState(null,'','#cats');
  $('cats').scrollIntoView({behavior:'smooth',block:'start'});}
-if(['#estimate','#loan','#faq','#about'].includes(location.hash))showPage(location.hash.slice(1));
+if(['#new','#estimate','#loan','#faq','#about'].includes(location.hash))showPage(location.hash.slice(1));
 </script></body></html>
