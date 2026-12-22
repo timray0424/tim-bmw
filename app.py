@@ -14,6 +14,9 @@
 安全防護比照 haopai.tw 公開站：限流、擋惡意/訓練爬蟲、安全標頭、HSTS。
 車源：啟動時載入同目錄 cars.json 種子快照，之後由 push_cars.py
 推送式更新（POST /api/import），首頁與 /guide/* 指南頁讀同一份快照。
+已預訂判定：官網有車但內部可售清單（internal-vins.json 種子，
+POST /api/import-internal-vins 更新）沒有者，視為已預訂（官網手動
+更新較慢），status_name 強制「已預訂」、原狀態留 status_bps。
 """
 import base64
 import hmac
@@ -79,6 +82,61 @@ def _load_seed_snapshot():
 
 
 _snapshot = _load_seed_snapshot()
+
+# --- 已預訂判定：官網有車、內部可售清單沒有 → 已預訂 ---
+# 內部清單（車身碼後 7 碼）種子檔 + POST /api/import-internal-vins 更新；
+# 清單不存在或空則不套用，避免誤殺。原狀態保留於 status_bps 供還原。
+_INTERNAL_VINS_PATH = Path(__file__).with_name("internal-vins.json")
+
+
+def _valid_internal_vins(data):
+    """驗證內部清單：dict、vins 為非空字串 list（空清單拒絕，防誤殺）。"""
+    if not isinstance(data, dict):
+        return False
+    vins = data.get("vins")
+    return (isinstance(vins, list) and bool(vins)
+            and all(isinstance(v, str) and v.strip() for v in vins))
+
+
+def _load_seed_internal_vins():
+    try:
+        data = json.loads(_INTERNAL_VINS_PATH.read_text(encoding="utf-8"))
+        if _valid_internal_vins(data):
+            return {"updated_at": data.get("updated_at", ""),
+                    "vins": {v.strip() for v in data["vins"]}}
+    except Exception:
+        pass
+    return {"updated_at": "", "vins": set()}
+
+
+_internal_vins = _load_seed_internal_vins()
+
+
+def _apply_reserved_rule(cars):
+    """官網有、內部可售沒有 → 已預訂；回到清單內則還原 BPS 原狀態。
+
+    回傳被強制改狀態的台數。呼叫端須持有 _snapshot_lock（啟動時除外）。
+    """
+    vins = _internal_vins.get("vins") or set()
+    if not vins:
+        return 0
+    forced = 0
+    for c in cars:
+        if str(c.get("no") or "") not in vins:
+            if "status_bps" not in c:
+                c["status_bps"] = c.get("status_name")
+                c["status_bps_code"] = c.get("status")
+            if c.get("status_name") != "已預訂":
+                c["status_name"] = "已預訂"
+                c["status"] = 7
+                forced += 1
+        elif "status_bps" in c:
+            c["status_name"] = c.pop("status_bps")
+            c["status"] = c.pop("status_bps_code", c.get("status"))
+    return forced
+
+
+_apply_reserved_rule(_snapshot.get("cars", []))
 
 # --- 入庫整備中・搶先看（種子檔 + 推送更新；官網上架自動移出）---
 _PREVIEW_PATH = Path(__file__).with_name("preview.json")
@@ -149,9 +207,10 @@ def _guard():
     path = request.path
     if path == "/healthz":
         return None
-    # /api/import、/api/import-preview 自帶 token 驗證，不走預覽密碼與爬蟲 UA 擋（推送腳本非瀏覽器），
+    # /api/import* 自帶 token 驗證，不走預覽密碼與爬蟲 UA 擋（推送腳本非瀏覽器），
     # 但仍走下方限流，防 token 猜測灌爆
-    is_import = path in ("/api/import", "/api/import-preview")
+    is_import = path in ("/api/import", "/api/import-preview",
+                         "/api/import-internal-vins")
     # 預覽密碼（有設定才啟用）：帳號任意、只比對密碼，常數時間比對
     if PREVIEW_PASSWORD and not is_import:
         auth = request.authorization
@@ -245,9 +304,36 @@ def api_import():
     data.setdefault("dealer", "台北鎔德")
     global _snapshot
     with _snapshot_lock:
+        # 已預訂判定：官網有、內部可售清單沒有 → 已預訂
+        forced = _apply_reserved_rule(data["cars"])
         _snapshot = data
     return jsonify({"ok": True, "total": data["total"],
+                    "forced_reserved": forced,
                     "fetched_at": data.get("fetched_at", "")})
+
+
+@app.route("/api/import-internal-vins", methods=["POST"])
+def api_import_internal_vins():
+    if not IMPORT_TOKEN:
+        return jsonify({"error": "import not configured"}), 403
+    token = request.headers.get("X-Import-Token", "")
+    if not hmac.compare_digest(token, IMPORT_TOKEN):
+        return jsonify({"error": "forbidden"}), 403
+    data = request.get_json(silent=True)
+    if not _valid_internal_vins(data):
+        # 空清單/壞資料保留舊清單，不讓判定誤殺全部車源
+        return jsonify({"error": "invalid internal vins"}), 400
+    global _internal_vins
+    with _snapshot_lock:
+        _internal_vins = {"updated_at": data.get("updated_at", ""),
+                          "vins": {v.strip() for v in data["vins"]}}
+        # 立即重算目前快照：新不在清單者改已預訂、回到清單者還原
+        forced = _apply_reserved_rule(_snapshot.get("cars", []))
+        reserved = sum(1 for c in _snapshot.get("cars", [])
+                       if c.get("status_name") == "已預訂")
+    return jsonify({"ok": True, "total": len(_internal_vins["vins"]),
+                    "updated_at": _internal_vins["updated_at"],
+                    "forced_reserved": forced, "reserved_total": reserved})
 
 
 @app.route("/api/preview")
