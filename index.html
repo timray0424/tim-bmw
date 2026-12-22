@@ -208,33 +208,34 @@ input[type=month]{-webkit-appearance:none;appearance:none;min-width:0;width:100%
 .pv-note{color:#8fa3bd;font-size:13.5px;line-height:1.8;margin-top:24px}
 @media(max-width:560px){#preview .grid{grid-template-columns:1fr;gap:14px}.pv-card h3{font-size:19px}}
 
-/*nav-preview-20261222: 主要4 + 更多服務*/
+/*nav-preview-20261222: 主要4 + 更多服務下拉條列*/
 .mainnav{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;margin-top:26px;max-width:980px}
-.mainnav .btn{padding:16px 6px;font-size:16px;border-radius:14px}
-.mainnav .morebtn{cursor:pointer;font-family:inherit;color:#fff;display:flex;align-items:center;justify-content:center;gap:7px}
+.mainnav .btn{padding:16px 6px;font-size:16px;border-radius:14px;text-align:center}
+.morewrap{position:relative}
+.morewrap .morebtn{width:100%;height:100%;cursor:pointer;font-family:inherit;color:#fff;display:flex;align-items:center;justify-content:center;gap:7px}
 .mainnav .morebtn .chev{display:inline-block;width:8px;height:8px;border-right:2px solid #e3c98c;border-bottom:2px solid #e3c98c;transform:rotate(45deg) translateY(-2px);transition:transform .2s}
 .mainnav .morebtn[aria-expanded="true"] .chev{transform:rotate(225deg) translateY(-1px)}
 .mainnav .morebtn[aria-expanded="true"]{background:rgba(255,255,255,.20);border-color:#e3c98c}
-.morenav{display:none;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;margin-top:10px;max-width:980px}
-.morenav.open{display:grid}
-.morenav .btn{margin:0;padding:13px 6px;text-align:center;border-radius:12px;font-size:14.5px;font-weight:700;letter-spacing:.04em;white-space:nowrap;background:rgba(5,18,32,.42);border:1px solid rgba(159,195,232,.38);backdrop-filter:blur(4px);transition:transform .16s,background .16s}
-.morenav .btn:hover{transform:translateY(-2px);background:rgba(255,255,255,.16)}
-@media(max-width:900px){.mainnav{grid-template-columns:repeat(5,minmax(0,1fr))}.morenav{grid-template-columns:repeat(3,minmax(0,1fr))}}
+.morenav{display:none;position:absolute;top:calc(100% + 8px);right:0;width:250px;z-index:60;background:rgba(8,22,38,.97);border:1px solid rgba(227,201,140,.45);border-radius:14px;box-shadow:0 18px 42px rgba(0,0,0,.45);padding:6px;backdrop-filter:blur(8px)}
+.morenav.open{display:block}
+.morenav .btn{display:block;margin:0;padding:13px 16px;text-align:left;border-radius:9px;font-size:15px;font-weight:700;letter-spacing:.04em;white-space:nowrap;background:transparent;border:0;color:#e8f0f8}
+.morenav .btn+.btn{border-top:1px solid rgba(159,195,232,.16)}
+.morenav .btn:hover{background:rgba(227,201,140,.16);color:#fff}
 @media(max-width:560px){
- .mainnav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin-top:22px}
+ .mainnav{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin-top:22px}
  .mainnav .btn{padding:15px 4px;font-size:15.5px}
- .mainnav .morebtn{grid-column:1/-1;padding:13px 4px;font-size:15px;background:rgba(5,18,32,.42)}
- .morenav{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
- .morenav .btn{padding:13px 4px;font-size:14.5px}
- .morenav .btn:last-child{grid-column:1/-1}
+ .morewrap{grid-column:1/-1}
+ .morewrap .morebtn{padding:13px 4px;font-size:15px;background:rgba(5,18,32,.42)}
+ .morenav{width:100%}
+ .morenav .btn{padding:14px 16px;font-size:15px}
 }
 </style></head><body>
 <header><div class="wrap"><div class="tag">BMW PREMIUM SELECTION</div>
 <h1>陳廷睿｜台北鎔德<br>原廠認證中古車</h1>
 <p>內湖行善路賞車。每一台都標年份、里程、價格與認證別，看中哪台直接 LINE 或打給我，我先幫你確認車況與在庫，再約時間，不用盲目跑一趟。</p>
-<nav class="mainnav" aria-label="主要功能"><a class="btn gold" href="#cats" onclick="showHome(event)">看現車</a><a class="btn ghost" href="#new" onclick="showPage('new',event)">新進車輛</a><a class="btn ghost" href="#preview" onclick="showPage('preview',event)">入庫整備中</a><a class="btn ghost" href="#alert" onclick="showPage('alert',event)">預約找車</a><button type="button" class="btn ghost morebtn" id="moreBtn" aria-expanded="false" aria-controls="moreNav" onclick="toggleMoreNav()">更多服務<span class="chev" aria-hidden="true"></span></button></nav>
-<nav class="morenav" id="moreNav" aria-label="更多服務"><a class="btn ghost" href="#estimate" onclick="showEstimate(event)">愛車免費估價</a><a class="btn ghost" href="#loan" onclick="showPage('loan',event)">車貸試算</a><a class="btn ghost" href="https://haopai.tw" target="_blank" rel="noopener">車牌快選</a><a class="btn ghost" href="#faq" onclick="showPage('faq',event)">買車前先搞懂</a><a class="btn ghost" href="#about" onclick="showPage('about',event)">關於廷睿</a></nav>
-<script>function toggleMoreNav(){var b=document.getElementById('moreBtn'),p=document.getElementById('moreNav');var open=p.classList.toggle('open');b.setAttribute('aria-expanded',open?'true':'false')}</script>
+<nav class="mainnav" aria-label="主要功能"><a class="btn gold" href="#cats" onclick="showHome(event)">看現車</a><a class="btn ghost" href="#new" onclick="showPage('new',event)">新進車輛</a><a class="btn ghost" href="#preview" onclick="showPage('preview',event)">入庫整備中</a><a class="btn ghost" href="#alert" onclick="showPage('alert',event)">預約找車</a><div class="morewrap"><button type="button" class="btn ghost morebtn" id="moreBtn" aria-expanded="false" aria-controls="moreNav" onclick="toggleMoreNav(event)">更多服務<span class="chev" aria-hidden="true"></span></button>
+<nav class="morenav" id="moreNav" aria-label="更多服務"><a class="btn ghost" href="#estimate" onclick="showEstimate(event)">愛車免費估價</a><a class="btn ghost" href="#loan" onclick="showPage('loan',event)">車貸試算</a><a class="btn ghost" href="https://haopai.tw" target="_blank" rel="noopener">車牌快選</a><a class="btn ghost" href="#faq" onclick="showPage('faq',event)">買車前先搞懂</a><a class="btn ghost" href="#about" onclick="showPage('about',event)">關於廷睿</a></nav></div></nav>
+<script>function toggleMoreNav(e){if(e)e.stopPropagation();var b=document.getElementById('moreBtn'),p=document.getElementById('moreNav');var open=p.classList.toggle('open');b.setAttribute('aria-expanded',open?'true':'false')}document.addEventListener('click',function(e){var p=document.getElementById('moreNav'),b=document.getElementById('moreBtn');if(p&&p.classList.contains('open')&&!p.contains(e.target)){p.classList.remove('open');b.setAttribute('aria-expanded','false')}})</script>
 <div class="stats"><div><b id="statTotal">70</b><span>鎔德現車（台）</span></div><div><b>360°</b><span>原廠檢測</span></div><div><b>12 個月</b><span>BPS 保固</span></div></div>
 </div></header>
 
