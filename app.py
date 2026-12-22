@@ -80,6 +80,45 @@ def _load_seed_snapshot():
 
 _snapshot = _load_seed_snapshot()
 
+# --- 入庫整備中・搶先看（種子檔 + 推送更新；官網上架自動移出）---
+_PREVIEW_PATH = Path(__file__).with_name("preview.json")
+
+
+def _valid_preview(data):
+    """驗證 preview 結構：dict、preview 為 list、每台有 vin/model。"""
+    if not isinstance(data, dict):
+        return False
+    items = data.get("preview")
+    if not isinstance(items, list):
+        return False
+    for c in items:
+        if not isinstance(c, dict) or not c.get("vin") or not c.get("model"):
+            return False
+    return True
+
+
+def _load_seed_preview():
+    try:
+        data = json.loads(_PREVIEW_PATH.read_text(encoding="utf-8"))
+        if _valid_preview(data):
+            return data
+    except Exception:
+        pass
+    return {"updated_at": "", "preview": []}
+
+
+_preview = _load_seed_preview()
+
+
+def _get_preview():
+    """回傳搶先看清單，自動過濾已出現在車源快照（官網上架）的車。"""
+    with _snapshot_lock:
+        listed = {str(c.get("no") or "") for c in _snapshot.get("cars", [])}
+        items = [c for c in _preview.get("preview", [])
+                 if str(c.get("vin") or "") not in listed]
+        return {"updated_at": _preview.get("updated_at", ""),
+                "total": len(items), "preview": items}
+
 
 def _get_snapshot():
     with _snapshot_lock:
@@ -110,9 +149,9 @@ def _guard():
     path = request.path
     if path == "/healthz":
         return None
-    # /api/import 自帶 token 驗證，不走預覽密碼與爬蟲 UA 擋（推送腳本非瀏覽器），
+    # /api/import、/api/import-preview 自帶 token 驗證，不走預覽密碼與爬蟲 UA 擋（推送腳本非瀏覽器），
     # 但仍走下方限流，防 token 猜測灌爆
-    is_import = path == "/api/import"
+    is_import = path in ("/api/import", "/api/import-preview")
     # 預覽密碼（有設定才啟用）：帳號任意、只比對密碼，常數時間比對
     if PREVIEW_PASSWORD and not is_import:
         auth = request.authorization
@@ -209,6 +248,30 @@ def api_import():
         _snapshot = data
     return jsonify({"ok": True, "total": data["total"],
                     "fetched_at": data.get("fetched_at", "")})
+
+
+@app.route("/api/preview")
+def api_preview():
+    resp = jsonify(_get_preview())
+    resp.headers["Cache-Control"] = "public, max-age=60"
+    return resp
+
+
+@app.route("/api/import-preview", methods=["POST"])
+def api_import_preview():
+    if not IMPORT_TOKEN:
+        return jsonify({"error": "import not configured"}), 403
+    token = request.headers.get("X-Import-Token", "")
+    if not hmac.compare_digest(token, IMPORT_TOKEN):
+        return jsonify({"error": "forbidden"}), 403
+    data = request.get_json(silent=True)
+    if not _valid_preview(data):
+        return jsonify({"error": "invalid preview"}), 400
+    global _preview
+    with _snapshot_lock:
+        _preview = data
+    return jsonify({"ok": True, "total": _get_preview()["total"],
+                    "updated_at": data.get("updated_at", "")})
 
 
 # --- SEO 買車指南頁（/guide/*，數字讀車源快照自動產生）---
