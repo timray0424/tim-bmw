@@ -20,5 +20,8 @@ services:
       # 預覽密碼（可選）；正式上線移除
       - key: PREVIEW_PASSWORD
         sync: false
+      # 車源推送密鑰（push_cars.py 的 TIM_BMW_IMPORT_TOKEN 同值，未設則 import 拒絕）
+      - key: IMPORT_TOKEN
+        sync: false
       - key: SITE_URL
         value: https://tim-bmw.com
