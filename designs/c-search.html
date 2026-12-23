@@ -1,0 +1,84 @@
+<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>C 搜尋式｜tim-bmw 範本</title><style>
+*{box-sizing:border-box}body{margin:0;background:#fff;color:#262626;font-family:"Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif;-webkit-font-smoothing:antialiased}
+a{color:inherit;text-decoration:none}img{display:block;width:100%}
+.wrap{width:min(1320px,calc(100% - 64px));margin:auto}
+header{border-bottom:1px solid #e6e6e6;position:sticky;top:0;background:#fff;z-index:5}
+header .wrap{height:68px;display:flex;align-items:center;gap:44px}
+.brand b{font-size:17px}.brand small{display:block;color:#767676;font-size:11px;letter-spacing:.1em}
+nav{display:flex;gap:30px;font-size:14px;font-weight:600}nav a:first-child{color:#1c69d4}
+.hright{margin-left:auto;display:flex;gap:12px;align-items:center;font-size:14px}
+.hright .tel{color:#555}.hright a.line{background:#06c755;color:#fff;padding:10px 18px;font-weight:700;white-space:nowrap}
+.title{padding:44px 0 8px}.title p{color:#1c69d4;font-size:12px;letter-spacing:.26em;font-weight:700;margin:0}
+.title h1{font-size:42px;font-weight:300;margin:12px 0 10px}.title h1 b{font-weight:700}
+.title .sub{color:#666;font-size:15px;margin:0}
+.layout{display:grid;grid-template-columns:240px 1fr;gap:48px;padding:36px 0 76px;align-items:start}
+aside{position:sticky;top:96px}aside h2{font-size:15px;margin:0 0 6px}
+aside .grp{border-top:1px solid #e6e6e6;padding:18px 0}
+aside label{display:flex;align-items:center;gap:9px;padding:6px 0;font-size:14px;cursor:pointer}
+aside label span{margin-left:auto;color:#999;font-size:12px}
+aside input{accent-color:#1c69d4;width:16px;height:16px}
+aside select{width:100%;padding:11px;border:1px solid #ccc;font:inherit;font-size:14px;background:#fff}
+.toolbar{display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #e6e6e6;padding-bottom:16px;margin-bottom:26px}
+.toolbar b{font-size:16px}.toolbar span{color:#888;font-size:13px;margin-left:10px}
+.toolbar select{padding:9px 12px;border:1px solid #ccc;font:inherit;font-size:14px;background:#fff}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:26px}
+.card{border:1px solid #e6e6e6}.card:hover{border-color:#bdbdbd;box-shadow:0 10px 28px rgba(0,0,0,.07)}
+.ph{display:block;position:relative;aspect-ratio:4/3;overflow:hidden;background:#f2f2f2}.ph img{height:100%;object-fit:cover;object-position:center 72%}
+.ph em{position:absolute;left:12px;top:12px;background:#262626;color:#fff;font-style:normal;font-size:11px;font-weight:700;padding:5px 9px;letter-spacing:.08em}
+.ph em.promo{background:#c0392b}
+.bd{padding:18px 20px 20px}.yr{color:#999;font-size:12px;letter-spacing:.14em;margin:0}
+.bd h3{font-size:20px;margin:7px 0 6px}.spec{color:#777;font-size:13px;margin:0;line-height:1.6;min-height:42px}
+.pr{display:flex;justify-content:space-between;align-items:baseline;border-top:1px solid #eee;margin-top:14px;padding-top:14px}
+.pr span{color:#999;font-size:12px}.pr b{font-size:22px}
+.cta{display:block;text-align:center;margin-top:16px;border:1px solid #262626;padding:12px;font-weight:700;font-size:14px}
+.cta:hover{background:#262626;color:#fff}
+footer{background:#262626;color:#bbb;padding:34px 0;font-size:13px}footer .wrap{display:flex;justify-content:space-between}
+@media(max-width:760px){.wrap{width:calc(100% - 36px)}nav,.hright .tel{display:none}
+.title{padding-top:32px}.title h1{font-size:31px}
+.layout{grid-template-columns:1fr;gap:8px;padding-top:24px}aside{position:static}
+aside .grp.filters{display:flex;gap:8px;overflow:auto;padding:14px 0}aside label{border:1px solid #ddd;padding:8px 12px;white-space:nowrap}
+aside label span{margin-left:4px}aside input{display:none}aside .grp.budget{display:none}
+.grid{grid-template-columns:1fr}}
+</style></head><body>
+<header><div class="wrap"><a class="brand" href="#"><b>陳廷睿</b><small>BMW 原廠認證中古車 · 台北鎔德</small></a>
+<nav><a href="#">看現車</a><a href="#">愛車免費估價</a><a href="#">入庫整備中</a><a href="#">預約找車</a><a href="#">更多服務</a></nav><div class="hright"><span class="tel">02 2791 2558</span><a class="line" href="#">LINE @bmw.tim</a></div></div></header>
+<div class="wrap"><div class="title"><p>BMW PREMIUM SELECTION · 台北鎔德</p>
+<h1>現車 <b>67 台</b>，找到你的 BMW</h1>
+<p class="sub">銷售中 58 台 · 促銷 1 台 · 已收訂 8 台　|　2026-12-23 19:24 更新</p></div>
+<div class="layout">
+<aside><div class="grp" style="border:0;padding-top:0"><h2>車系</h2></div>
+<div class="grp filters" style="border:0;padding-top:0"><label><input type="checkbox"> 1 系列 <span>9</span></label><label><input type="checkbox"> 2 系列 <span>11</span></label><label><input type="checkbox"> 3 系列 <span>6</span></label><label><input type="checkbox"> 4 系列 <span>5</span></label><label><input type="checkbox"> 5 系列 <span>3</span></label><label><input type="checkbox"> X1 <span>6</span></label><label><input type="checkbox"> X2 <span>2</span></label><label><input type="checkbox"> X3 <span>6</span></label><label><input type="checkbox"> X4 <span>4</span></label><label><input type="checkbox"> X5 <span>6</span></label><label><input type="checkbox"> X6 <span>2</span></label><label><input type="checkbox"> i4 <span>5</span></label><label><input type="checkbox"> i5 <span>1</span></label><label><input type="checkbox"> M <span>1</span></label></div>
+<div class="grp budget"><h2>預算</h2><select><option>不限預算</option><option>100 萬以下</option><option>100–150 萬</option><option>150–200 萬</option><option>200 萬以上</option></select></div>
+<div class="grp budget"><h2>動力</h2><label><input type="checkbox"> 汽油</label><label><input type="checkbox"> 柴油</label><label><input type="checkbox"> 純電</label><label><input type="checkbox"> 油電</label></div>
+</aside>
+<main><div class="toolbar"><div><b>最新上架</b><span>共 67 台</span></div>
+<select><option>最新上架</option><option>價格低到高</option><option>價格高到低</option><option>里程低到高</option></select></div>
+<div class="grid"><article class="card"><a class="ph" href="#"><img src="/design-assets/car-16396.jpg" alt=""><em class="">銷售中</em></a>
+<div class="bd"><p class="yr">2023 BMW</p><h3>X4 xDrive30i</h3>
+<p class="spec">16,468 km · 汽油引擎 · Alpine White</p>
+<div class="pr"><span>售價</span><b>NT$ 208 萬</b></div>
+<a class="cta" href="#">LINE 預約賞車</a></div></article><article class="card"><a class="ph" href="#"><img src="/design-assets/car-16395.jpg" alt=""><em class="">銷售中</em></a>
+<div class="bd"><p class="yr">2021 BMW</p><h3>X3 xDrive 30i</h3>
+<p class="spec">33,645 km · 汽油引擎 · Mineral White</p>
+<div class="pr"><span>售價</span><b>NT$ 165 萬</b></div>
+<a class="cta" href="#">LINE 預約賞車</a></div></article><article class="card"><a class="ph" href="#"><img src="/design-assets/car-16394.png" alt=""><em class="">銷售中</em></a>
+<div class="bd"><p class="yr">2025 BMW</p><h3>X1 sDrive 20i</h3>
+<p class="spec">4,197 km · 汽油引擎 · Alpine White</p>
+<div class="pr"><span>售價</span><b>NT$ 178 萬</b></div>
+<a class="cta" href="#">LINE 預約賞車</a></div></article><article class="card"><a class="ph" href="#"><img src="/design-assets/car-16393.png" alt=""><em class="">銷售中</em></a>
+<div class="bd"><p class="yr">2023 BMW</p><h3>i4 M50 xDrive</h3>
+<p class="spec">48,582 km · 純電 · Tanzanite Blue Metallic</p>
+<div class="pr"><span>售價</span><b>NT$ 182 萬</b></div>
+<a class="cta" href="#">LINE 預約賞車</a></div></article><article class="card"><a class="ph" href="#"><img src="/design-assets/car-16392.png" alt=""><em class="">銷售中</em></a>
+<div class="bd"><p class="yr">2017 BMW</p><h3>520i Touring</h3>
+<p class="spec">90,591 km · 汽油引擎 · Carbon Black Metallic</p>
+<div class="pr"><span>售價</span><b>NT$ 98 萬</b></div>
+<a class="cta" href="#">LINE 預約賞車</a></div></article><article class="card"><a class="ph" href="#"><img src="/design-assets/car-16391.png" alt=""><em class="">銷售中</em></a>
+<div class="bd"><p class="yr">2023 BMW</p><h3>318i</h3>
+<p class="spec">47,102 km · 汽油引擎 · Black Sapphire</p>
+<div class="pr"><span>售價</span><b>NT$ 129 萬</b></div>
+<a class="cta" href="#">LINE 預約賞車</a></div></article></div></main>
+</div></div>
+<footer><div class="wrap"><span>台北鎔德 · 內湖區行善路48巷15號</span><span>02 2791 2558 · LINE @bmw.tim</span></div></footer>
+<a href="/" style="position:fixed;right:14px;bottom:14px;z-index:99;background:#111;color:#fff;padding:10px 16px;border-radius:999px;font:14px sans-serif;text-decoration:none;box-shadow:0 4px 16px rgba(0,0,0,.3)">← 回選版</a></body></html>
