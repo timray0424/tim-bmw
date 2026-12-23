@@ -5,9 +5,10 @@ services:
   - type: web
     name: tim-bmw
     runtime: python
-    # 先用 free 預覽；正式上線建議改 starter（US$7/月、不休眠，
-    # 客戶點進來不用等喚醒），改完重新部署即可。
-    plan: free
+    # 正式上線用 starter（US$7/月、不休眠，用戶 2026-12-21 已授權升級）。
+    # 勿改回 free：Blueprint 同步會把後台方案降回免費版造成休眠
+    # （2026-12-23 00:59 用戶截圖 SERVICE WAKING UP 即此因）。
+    plan: starter
     buildCommand: pip install -r requirements.txt
     startCommand: gunicorn --workers 1 --threads 4 --timeout 120 --bind 0.0.0.0:$PORT app:app
     healthCheckPath: /healthz
