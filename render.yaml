@@ -1,28 +1,16 @@
-# BMW PO 車網站獨立 Render 服務（與車牌大師 car-tags / haopai 完全分開，
-# 部署/重啟互不影響）。網域待用戶確認（暫定 tim-bmw.com），確認後在
-# Render 後台加 Custom Domain 並把 SITE_URL 改成正式網址即可。
 services:
   - type: web
-    name: tim-bmw
+    name: tim-bmw-test
     runtime: python
-    # 正式上線用 starter（US$7/月、不休眠，用戶 2026-12-21 已授權升級）。
-    # 勿改回 free：Blueprint 同步會把後台方案降回免費版造成休眠
-    # （2026-12-23 00:59 用戶截圖 SERVICE WAKING UP 即此因）。
-    plan: starter
+    plan: free
+    branch: test-ui
     buildCommand: pip install -r requirements.txt
     startCommand: gunicorn --workers 1 --threads 4 --timeout 120 --bind 0.0.0.0:$PORT app:app
     healthCheckPath: /healthz
     envVars:
       - key: PYTHON_VERSION
         value: "3.12.7"
-      # 正式上線才設 1（允許搜尋收錄）；未設＝預覽 noindex
-      - key: PUBLIC_LAUNCH
-        sync: false
-      # 預覽密碼（可選）；正式上線移除
       - key: PREVIEW_PASSWORD
         sync: false
-      # 車源推送密鑰（push_cars.py 的 TIM_BMW_IMPORT_TOKEN 同值，未設則 import 拒絕）
-      - key: IMPORT_TOKEN
-        sync: false
       - key: SITE_URL
-        value: https://tim-bmw.com
+        value: https://tim-bmw-test.onrender.com

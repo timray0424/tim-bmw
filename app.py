@@ -282,6 +282,37 @@ def index():
 
 
 # --- 車源快照 API（推送式同步）---
+
+# --- 測試站設計三版（test-ui 分支專用，正式站 main 無此段）---
+_DESIGN_DIR = Path(__file__).with_name("designs")
+_DESIGNS = {"a": "a-dark.html", "b": "b-editorial.html", "c": "c-search.html"}
+
+@app.route("/<ver>")
+def design_page(ver):
+    name = _DESIGNS.get(ver)
+    if not name:
+        return Response("not found", status=404)
+    resp = Response((_DESIGN_DIR / name).read_text(encoding="utf-8"), mimetype="text/html")
+    resp.headers["Cache-Control"] = "private, no-store"
+    return resp
+
+@app.route("/original")
+def original_page():
+    html_text = Path(__file__).with_name("original.html").read_text(encoding="utf-8")
+    if "noindex" not in html_text:
+        html_text = html_text.replace("<head>", '<head><meta name="robots" content="noindex, nofollow">', 1)
+    resp = Response(html_text, mimetype="text/html")
+    resp.headers["Cache-Control"] = "private, no-store"
+    return resp
+
+@app.route("/design-assets/<path:fname>")
+def design_asset(fname):
+    import mimetypes
+    p = (_DESIGN_DIR / fname).resolve()
+    if _DESIGN_DIR.resolve() not in p.parents or not p.is_file():
+        return Response("not found", status=404)
+    return Response(p.read_bytes(), mimetype=mimetypes.guess_type(p.name)[0] or "application/octet-stream")
+
 @app.route("/api/cars")
 def api_cars():
     resp = jsonify(_get_snapshot())
