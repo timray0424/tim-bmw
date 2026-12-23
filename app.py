@@ -290,7 +290,7 @@ _DESIGNS = {"a": "a-dark.html", "b": "b-editorial.html", "c": "c-search.html"}
 @app.route("/<ver>")
 def design_page(ver):
     name = _DESIGNS.get(ver)
-    if not name:
+    if not name or not (_DESIGN_DIR / name).is_file():
         return Response("not found", status=404)
     resp = Response((_DESIGN_DIR / name).read_text(encoding="utf-8"), mimetype="text/html")
     resp.headers["Cache-Control"] = "private, no-store"
@@ -298,7 +298,10 @@ def design_page(ver):
 
 @app.route("/original")
 def original_page():
-    html_text = Path(__file__).with_name("original.html").read_text(encoding="utf-8")
+    _orig = Path(__file__).with_name("original.html")
+    if not _orig.is_file():
+        return Response("not found", status=404)
+    html_text = _orig.read_text(encoding="utf-8")
     if "noindex" not in html_text:
         html_text = html_text.replace("<head>", '<head><meta name="robots" content="noindex, nofollow">', 1)
     resp = Response(html_text, mimetype="text/html")
