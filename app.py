@@ -285,7 +285,7 @@ def index():
 
 # --- 測試站設計三版（test-ui 分支專用，正式站 main 無此段）---
 _DESIGN_DIR = Path(__file__).with_name("designs")
-_DESIGNS = {"a": "a-dark.html", "b": "b-editorial.html", "c": "c-search.html"}
+_DESIGNS = {"a": "a-dark.html", "b": "b-editorial.html", "c": "c-search.html", "apple": "a-apple.html"}
 
 @app.route("/<ver>")
 def design_page(ver):
