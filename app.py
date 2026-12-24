@@ -285,7 +285,7 @@ def index():
 
 # --- 測試站設計三版（test-ui 分支專用，正式站 main 無此段）---
 _DESIGN_DIR = Path(__file__).with_name("designs")
-_DESIGNS = {"a": "a-dark.html", "b": "b-editorial.html", "c": "c-search.html", "apple": "a-apple.html"}
+_DESIGNS = {"a": "a-dark.html", "b": "b-editorial.html", "c": "c-search.html", "apple": "a-full.html", "apple-full": "a-full.html"}
 
 _ASSET_FALLBACK = {
     "/design-assets/hero.jpg": "https://bps.bmw.com.tw/uploads/bps/2026-12-23/1798003617_XbPCnU.png",
@@ -307,6 +307,8 @@ def design_page(ver):
     if not p.is_file():
         return Response("not found", status=404)
     html_text = p.read_text(encoding="utf-8")
+    if "noindex" not in html_text:
+        html_text = html_text.replace("<head>", '<head><meta name="robots" content="noindex, nofollow">', 1)
     for local, remote in _ASSET_FALLBACK.items():
         html_text = html_text.replace(local, remote)
     resp = Response(html_text, mimetype="text/html")

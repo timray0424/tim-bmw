@@ -1,6 +1,6 @@
 {
- "updated_at": "2026-12-22",
- "total": 23,
+ "updated_at": "2026-12-24",
+ "total": 20,
  "preview": [
   {
    "vin": "7T63947",
@@ -21,12 +21,6 @@
    "price": "未公布"
   },
   {
-   "vin": "8D67227",
-   "model": "318i Sedan G20-鎔德",
-   "info": "2023.06 · 黑色 · 47,102 km",
-   "price": "129 萬"
-  },
-  {
    "vin": "FL13056",
    "model": "320i Touring G21-鎔德",
    "info": "2021.03 · 黑色 · 67,857 km",
@@ -36,6 +30,12 @@
    "vin": "FM53579",
    "model": "320i Touring G21-鎔德",
    "info": "2022.02 · 珍珠白 · 75,500 km 整備中",
+   "price": "未公布"
+  },
+  {
+   "vin": "FP73586",
+   "model": "320i Touring G21",
+   "info": "2023.03 · 黑色 · 52,638 km 整備中",
    "price": "未公布"
   },
   {
@@ -57,22 +57,22 @@
    "price": "未公布"
   },
   {
+   "vin": "BH85293",
+   "model": "520i Sedan G30-鎔德",
+   "info": "2017.09 · 淺藍色 · 64,735 km",
+   "price": "79 萬"
+  },
+  {
    "vin": "CF86179",
    "model": "520i Sedan G30",
    "info": "2020.10 · 淺藍色 · 55,745 km",
    "price": "118 萬"
   },
   {
-   "vin": "BH85293",
-   "model": "520i Sedan G30-鎔德",
-   "info": "2017.09 · 淺藍色 · 64,735 km 整備中",
-   "price": "未公布"
-  },
-  {
-   "vin": "BE34581",
-   "model": "520i Touring G31",
-   "info": "2017.10 · 黑色 · 90,591 km",
-   "price": "98 萬"
+   "vin": "CF67989",
+   "model": "530i Sedan G30",
+   "info": "2020.10 · 黑偏藍 · 61,343 km",
+   "price": "142 萬"
   },
   {
    "vin": "5V24467",
@@ -81,10 +81,10 @@
    "price": "79 萬"
   },
   {
-   "vin": "5416276",
-   "model": "X1 sDrive20i U11-鎔德",
-   "info": "2025.07 · 白色 · 4,197 km",
-   "price": "178 萬"
+   "vin": "5N32784",
+   "model": "X1 sDrive18i F48",
+   "info": "2019.04 · 白色 · 65,000 km 整備中",
+   "price": "未公布"
   },
   {
    "vin": "LP70522",
@@ -99,34 +99,16 @@
    "price": "118 萬"
   },
   {
-   "vin": "N135927",
-   "model": "X3 xDrive30i G01-鎔德",
-   "info": "2021.11 · 珍珠白 · 33,645 km",
-   "price": "165 萬"
-  },
-  {
    "vin": "9W90634",
    "model": "X4 xDrive20i G02-鎔德",
    "info": "2024.05 · 黑色 · 19,520 km",
    "price": "196 萬"
   },
   {
-   "vin": "9S25243",
-   "model": "X4 xDrive30i G02-鎔德",
-   "info": "2023.05 · 白色 · 16,468 km",
-   "price": "208 萬"
-  },
-  {
    "vin": "LZ86125",
    "model": "X5 xDrive25d G05-鎔德",
    "info": "2019.09 · 黑色 · 89,650 km",
    "price": "115 萬"
-  },
-  {
-   "vin": "FR47556",
-   "model": "i4 M50 Gran Coupe G26-鎔德",
-   "info": "2023.06 · 藍色 · 48,582 km",
-   "price": "182 萬"
   },
   {
    "vin": "7J31663",
