@@ -287,12 +287,29 @@ def index():
 _DESIGN_DIR = Path(__file__).with_name("designs")
 _DESIGNS = {"a": "a-dark.html", "b": "b-editorial.html", "c": "c-search.html", "apple": "a-apple.html"}
 
+_ASSET_FALLBACK = {
+    "/design-assets/hero.jpg": "https://bps.bmw.com.tw/uploads/bps/2026-12-23/1798003617_XbPCnU.png",
+    "/design-assets/car-16391.png": "https://bps.bmw.com.tw/uploads/bps/2026-12-23/1798003441_4zsyLc.png",
+    "/design-assets/car-16392.png": "https://bps.bmw.com.tw/uploads/bps/2026-12-23/1798003542_QtWe3n.png",
+    "/design-assets/car-16393.png": "https://bps.bmw.com.tw/uploads/bps/2026-12-23/1798003617_XbPCnU.png",
+    "/design-assets/car-16394.png": "https://bps.bmw.com.tw/uploads/bps/2026-12-23/1798003758_ryuUBD.png",
+}
+
 @app.route("/<ver>")
 def design_page(ver):
     name = _DESIGNS.get(ver)
-    if not name or not (_DESIGN_DIR / name).is_file():
+    if not name:
         return Response("not found", status=404)
-    resp = Response((_DESIGN_DIR / name).read_text(encoding="utf-8"), mimetype="text/html")
+    # 檔案可能在 designs/ 或根目錄（GitHub 網頁上傳常落在根目錄），兩處都找
+    p = _DESIGN_DIR / name
+    if not p.is_file():
+        p = Path(__file__).with_name(name)
+    if not p.is_file():
+        return Response("not found", status=404)
+    html_text = p.read_text(encoding="utf-8")
+    for local, remote in _ASSET_FALLBACK.items():
+        html_text = html_text.replace(local, remote)
+    resp = Response(html_text, mimetype="text/html")
     resp.headers["Cache-Control"] = "private, no-store"
     return resp
 
