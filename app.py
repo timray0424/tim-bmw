@@ -28,7 +28,7 @@ import threading
 import time
 from pathlib import Path
 
-from flask import Flask, Response, jsonify, request
+from flask import Flask, Response, jsonify, redirect, request
 
 PUBLIC_LAUNCH = os.environ.get("PUBLIC_LAUNCH", "") == "1"
 PREVIEW_PASSWORD = os.environ.get("PREVIEW_PASSWORD", "")
@@ -626,6 +626,8 @@ _AVATAR_PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAoAAAAKACAIAAACDr150AAEA
 
 @app.route("/favicon.png")
 @app.route("/favicon.ico")
+@app.route("/apple-touch-icon.png")
+@app.route("/apple-touch-icon-precomposed.png")
 @app.route("/og.png")
 def avatar_image():
     resp = Response(_AVATAR_PNG, mimetype="image/png")
@@ -676,6 +678,45 @@ def sitemap():
     resp = Response(body, mimetype="application/xml")
     resp.headers["Cache-Control"] = "public, max-age=3600"
     return resp
+
+
+# --- 變體網址 301 導向正式版（Search Console 404 修正）---
+# 指南尾斜線、/index.html、把首頁錨點打成路徑的變體，導回正式網址；
+# 未知路徑仍維持 404，不全導首頁（避免 soft-404 傷 SEO）。
+def _redirect301(path):
+    qs = request.query_string.decode("utf-8", "ignore")
+    if qs:
+        if "#" in path:
+            base, frag = path.split("#", 1)
+            path = f"{base}?{qs}#{frag}"
+        else:
+            path = f"{path}?{qs}"
+    resp = redirect(path, code=301)
+    resp.headers["Cache-Control"] = "public, max-age=86400"
+    return resp
+
+
+@app.route("/index.html")
+def redirect_index_html():
+    return _redirect301("/")
+
+
+@app.route("/guide/bmw-certified/")
+@app.route("/guide/x3/")
+@app.route("/guide/x5/")
+@app.route("/guide/loan/")
+def redirect_guide_trailing_slash():
+    return _redirect301(request.path.rstrip("/"))
+
+
+@app.route("/about")
+@app.route("/faq")
+@app.route("/loan")
+@app.route("/estimate")
+@app.route("/preview")
+@app.route("/alert")
+def redirect_anchor_path():
+    return _redirect301(f"/#{request.path.strip('/')}")
 
 
 @app.errorhandler(404)
