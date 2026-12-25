@@ -51,6 +51,7 @@ app.config["MAX_CONTENT_LENGTH"] = 5 * 1024 * 1024
 
 # --- 車源快照（種子檔 + 推送更新，記憶體保存；重啟回到種子檔）---
 _SNAPSHOT_PATH = Path(__file__).with_name("cars.json")
+_RUNTIME_SNAPSHOT_PATH = Path(__file__).with_name("cars-runtime.json")
 _snapshot_lock = threading.Lock()
 
 
@@ -64,20 +65,35 @@ def _valid_snapshot(data):
     for c in cars:
         if not isinstance(c, dict):
             return False
-        if c.get("id") is None or c.get("price") is None \
-                or not c.get("series_name"):
+        car_id, price, series = c.get("id"), c.get("price"), c.get("series_name")
+        if (isinstance(car_id, bool) or not isinstance(car_id, (int, str))
+                or not str(car_id).isdigit()):
+            return False
+        if isinstance(price, bool) or not isinstance(price, (int, float, str)):
+            return False
+        try:
+            price = float(price)
+        except (TypeError, ValueError, OverflowError):
+            return False
+        if not (price >= 0 and price < float("inf")):
+            return False
+        if not isinstance(series, str) or not series.strip():
             return False
     return True
 
 
 def _load_seed_snapshot():
-    try:
-        data = json.loads(_SNAPSHOT_PATH.read_text(encoding="utf-8"))
-        if _valid_snapshot(data):
-            data["total"] = len(data["cars"])
-            return data
-    except Exception:
-        pass
+    snapshots = []
+    for path in (_SNAPSHOT_PATH, _RUNTIME_SNAPSHOT_PATH):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if _valid_snapshot(data):
+                data["total"] = len(data["cars"])
+                snapshots.append(data)
+        except Exception:
+            pass
+    if snapshots:
+        return max(snapshots, key=lambda data: str(data.get("fetched_at") or ""))
     return {"fetched_at": "", "dealer": "台北鎔德", "total": 0, "cars": []}
 
 
@@ -194,12 +210,12 @@ _rate_lock = threading.Lock()
 
 
 def _client_ip():
-    return (
-        request.headers.get("CF-Connecting-IP")
-        or request.headers.get("X-Forwarded-For", request.remote_addr or "?")
-        .split(",")[0]
-        .strip()
-    )
+    if os.environ.get("TRUST_PROXY") == "1":
+        forwarded = (request.headers.get("CF-Connecting-IP")
+                     or request.headers.get("X-Forwarded-For"))
+        if forwarded:
+            return forwarded.split(",")[0].strip()
+    return request.remote_addr or "?"
 
 
 @app.before_request
@@ -307,6 +323,11 @@ def api_import():
         # 已預訂判定：官網有、內部可售清單沒有 → 已預訂
         forced = _apply_reserved_rule(data["cars"])
         _snapshot = data
+        try:
+            _RUNTIME_SNAPSHOT_PATH.write_text(
+                json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        except OSError:
+            pass
     return jsonify({"ok": True, "total": data["total"],
                     "forced_reserved": forced,
                     "fetched_at": data.get("fetched_at", "")})
@@ -409,7 +430,7 @@ th:nth-child(3),td:nth-child(3){display:none}}
 def _fmt_num(v):
     try:
         f = float(v)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return str(v)
     return str(int(f)) if f.is_integer() else str(f)
 
@@ -430,15 +451,26 @@ def _is_reserved(c):
 
 def _series_cars(snap, series):
     return sorted(
-        [c for c in snap["cars"] if str(c.get("series_name")) == series],
-        key=lambda c: float(c.get("price") or 0),
+        [c for c in snap["cars"] if str(c.get("series_name")) == series
+         and _safe_float(c.get("price")) is not None],
+        key=lambda c: _safe_float(c.get("price")),
     )
+
+
+def _safe_float(value):
+    try:
+        number = float(value or 0)
+        return number if number >= 0 and number < float("inf") else None
+    except (TypeError, ValueError, OverflowError):
+        return None
 
 
 def _price_range(cars):
     if not cars:
         return "—"
-    prices = [float(c["price"]) for c in cars]
+    prices = [price for c in cars if (price := _safe_float(c.get("price"))) is not None]
+    if not prices:
+        return "—"
     lo, hi = _fmt_num(min(prices)), _fmt_num(max(prices))
     return lo if lo == hi else f"{lo}–{hi}"
 
@@ -446,13 +478,21 @@ def _price_range(cars):
 def _car_rows(cars):
     rows = []
     for c in cars:
+        try:
+            car_id = int(c["id"])
+            mileage = int(round(float(c.get("mileage") or 0)))
+            price = _safe_float(c.get("price"))
+            if price is None:
+                continue
+        except (TypeError, ValueError, OverflowError):
+            continue
         tag = ('<span class="tag reserved">已收訂</span>' if _is_reserved(c)
                else f'<span class="tag">{_auth_label(c)}</span>')
         rows.append(
-            f'<tr><td><a href="/#car-{int(c["id"])}">'
+            f'<tr><td><a href="/#car-{car_id}">'
             f'{html.escape(_car_label(c))}</a></td>'
-            f'<td class="price">{_fmt_num(c["price"])} 萬</td>'
-            f'<td>{int(round(float(c.get("mileage") or 0))):,} km</td>'
+            f'<td class="price">{_fmt_num(price)} 萬</td>'
+            f'<td>{mileage:,} km</td>'
             f'<td>{tag}</td></tr>'
         )
     return "".join(rows) or '<tr><td colspan="4">目前暫無現車，歡迎預約找車。</td></tr>'
