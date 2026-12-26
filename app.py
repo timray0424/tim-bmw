@@ -22,11 +22,13 @@ import base64
 import hmac
 import html
 import json
+import math
 import os
 import re
 import threading
 import time
 from pathlib import Path
+from urllib.parse import quote
 
 from flask import Flask, Response, jsonify, request
 
@@ -504,9 +506,9 @@ def _car_rows(cars):
         tag = ('<span class="tag reserved">已收訂</span>' if _is_reserved(c)
                else f'<span class="tag">{_auth_label(c)}</span>')
         rows.append(
-            f'<tr><td><a href="/#car-{int(c["id"])}">'
+            f'<tr><td><a href="/car/{int(c["id"])}">'
             f'{html.escape(_car_label(c))}</a></td>'
-            f'<td class="price">{_fmt_num(c["price"])} 萬</td>'
+            f'<td class="price">{html.escape(_fmt_num(c["price"]))} 萬</td>'
             f'<td>{int(round(float(c.get("mileage") or 0))):,} km</td>'
             f'<td>{tag}</td></tr>'
         )
@@ -579,6 +581,191 @@ def _cta(buttons):
         f'>{label}</a>'
         for label, href, cls in buttons)
     return f'<div class="cta">{inner}</div>'
+
+
+# --- 車輛詳情頁 ---
+_WARRANTY_PATH = Path(__file__).with_name("warranty.json")
+_warranty_cache = None
+def _load_warranty():
+    global _warranty_cache
+    if _warranty_cache is None:
+        try:
+            _warranty_cache = json.loads(_WARRANTY_PATH.read_text(encoding="utf-8"))
+        except Exception:
+            _warranty_cache = {}
+    return _warranty_cache
+
+_CAR_CSS = """
+header h1,.car-specs td{overflow-wrap:anywhere}
+.car-summary{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px}
+.car-price{color:#fff;font-size:24px}
+.tag.promo{background:#f8ebd4;color:#684609}
+.car-main-photo{display:block;width:100%;aspect-ratio:4/3;object-fit:contain;
+background:#f4f6f8;border-radius:8px}
+.car-thumbs{display:flex;gap:8px;overflow-x:auto;padding:4px;margin-top:8px}
+.car-thumbs button{flex:none;padding:0;border:2px solid transparent;
+background:#f4f6f8;border-radius:6px;cursor:pointer;overflow:hidden}
+.car-thumbs button[aria-pressed="true"]{border-color:#1c69d4}
+.car-thumbs img{display:block;width:76px;height:57px;object-fit:cover}
+.car-specs th{width:8em}
+@media(max-width:360px){.car-specs th{width:7em}}
+"""
+
+_CAR_GALLERY_JS = """<script>
+const mainPhoto = document.querySelector('.car-main-photo');
+const thumbnails = document.querySelectorAll('.car-thumbs button');
+thumbnails.forEach(button => button.addEventListener('click', () => {
+    const photo = button.querySelector('img');
+    mainPhoto.src = photo.src;
+    mainPhoto.alt = photo.alt;
+    thumbnails.forEach(thumb => thumb.setAttribute('aria-pressed', String(thumb === button)));
+}));
+</script>"""
+
+
+def _car_number(value):
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return number if math.isfinite(number) else None
+
+
+def _car_id(c):
+    try:
+        car_id = int(str(c.get("id")))
+    except ValueError:
+        return None
+    return car_id if car_id >= 0 else None
+
+
+def _car_year_month(year, month):
+    if not year:
+        return "—"
+    return f"{year} 年 {month} 月" if month else f"{year} 年"
+
+
+@app.route("/car/<int:car_id>")
+def car_detail(car_id):
+    snap = _get_snapshot()
+    c = next((car for car in snap["cars"] if _car_id(car) == car_id), None)
+    noindex = "" if PUBLIC_LAUNCH else '<meta name="robots" content="noindex, nofollow">'
+    if c is None:
+        return Response(f"""<!DOCTYPE html><html lang="zh-Hant"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">{noindex}
+<title>找不到這台車｜台北鎔德 BMW</title><style>{_GUIDE_CSS}</style></head><body>
+<header><div class="wrap"><div class="kicker">台北鎔德 BMW</div><h1>找不到這台車</h1></div></header>
+<main><div class="wrap"><section class="card"><p>這台車可能已下架，歡迎回首頁查看目前車源。</p>
+<a class="btn" href="/">回首頁</a></section></div></main></body></html>""",
+                        status=404, mimetype="text/html", headers={"Cache-Control": "no-store"})
+
+    label = _car_label(c)
+    year = c.get("fac_year") or ""
+    price = _car_number(c["price"])
+    price_text = f"{_fmt_num(price)}萬" if price is not None else "價格請洽詢"
+    mileage = _car_number(c.get("mileage"))
+    mileage_text = f"{round(mileage):,} km" if mileage is not None else "里程未提供"
+    reserved = _is_reserved(c)
+    if reserved:
+        status, status_class = "已收訂", " reserved"
+    elif c.get("status_name") in ("促銷", "促銷中") or c.get("status") == 5:
+        status, status_class = "促銷", " promo"
+    else:
+        status, status_class = "銷售", ""
+
+    canonical = f"{SITE_URL}/car/{car_id}"
+    title = f"{label} {price_text}｜台北鎔德 BMW 原廠認證中古車 陳廷睿"
+    description = f"{label}｜年份 {year or '未提供'}，{mileage_text}，{price_text}。台北鎔德陳廷睿。"
+
+    paths = c.get("photos")
+    if not isinstance(paths, list):
+        paths = []
+    photos = [f"https://bps.bmw.com.tw{path}" for path in paths
+              if isinstance(path, str) and path.startswith("/uploads/")]
+    gallery = ""
+    if photos:
+        escaped_label = html.escape(label)
+        thumbs = "".join(
+            f'<button type="button" aria-pressed="{str(i == 1).lower()}">'
+            f'<img src="{html.escape(photo)}" alt="{escaped_label} 照片 {i}" '
+            'loading="lazy" referrerpolicy="no-referrer">'
+            '</button>' for i, photo in enumerate(photos, 1)
+        )
+        gallery = f"""<section class="card" aria-label="車輛照片">
+<img class="car-main-photo" src="{html.escape(photos[0])}" alt="{escaped_label} 照片 1" referrerpolicy="no-referrer">
+<div class="car-thumbs">{thumbs}</div></section>"""
+
+    displacement = c.get("displacement")
+    specs = [
+        ("出廠年月", _car_year_month(year, c.get("fac_month"))),
+        ("首次領牌年月", _car_year_month(c.get("lic_year"), c.get("lic_month"))),
+        ("排氣量", f"{displacement} cc" if displacement not in (None, "") else "—"),
+        ("變速箱", c.get("transmission")),
+        ("引擎", c.get("model_engine")),
+        ("車色", c.get("color_name")),
+        ("套件", c.get("kit_name")),
+        ("認證別", _auth_label(c)),
+        ("車輛編號", c.get("no")),
+    ]
+    _w = _load_warranty().get(str(c.get("no") or ""))
+    if _w:
+        specs.append(("原廠保固（新車三年保固）", "到 " + str(_w).replace("-", ".")))
+    rows = "".join(f'<tr><th scope="row">{heading}</th><td>{html.escape(str(value or "—"))}</td></tr>'
+                   for heading, value in specs)
+
+    line_message = f"我想看這台 {label}（編號{car_id}）{price_text}"
+    line_url = _LINE_URL.replace("/ti/p/", "/oaMessage/") + f"/?{quote(line_message, safe='')}"
+    actions = _cta([("LINE 問同款" if reserved else "LINE 預約賞車", line_url, "line"),
+                    ("回首頁", "/", "ghost")])
+
+    offer = {
+        "@type": "Offer",
+        "url": canonical,
+        "priceCurrency": "TWD",
+        "availability": f"https://schema.org/{'SoldOut' if reserved else 'InStock'}",
+        "seller": {"@type": "Person", "name": "陳廷睿"},
+    }
+    if price is not None:
+        offer["price"] = round(price * 10000, 2)
+    vehicle = {
+        "@context": "https://schema.org", "@type": "Vehicle", "name": label,
+        "brand": {"@type": "Brand", "name": "BMW"},
+        "model": c.get("model_name") or "", "vehicleModelDate": str(year),
+        "color": c.get("color_name") or "", "offers": offer,
+    }
+    if mileage is not None:
+        vehicle["mileageFromOdometer"] = {
+            "@type": "QuantitativeValue", "value": mileage, "unitCode": "KMT", "unitText": "km",
+        }
+    if photos:
+        vehicle["image"] = photos[0]
+    # JSON-LD 在 script 內，轉義 < 以保留原值並防止結束標籤跳出 script。
+    vehicle_ld = json.dumps(vehicle, ensure_ascii=False).replace("<", "\\u003c")
+    image_meta = f'<meta property="og:image" content="{html.escape(photos[0])}">' if photos else ""
+    twitter_card = "summary_large_image" if photos else "summary"
+
+    doc = f"""<!DOCTYPE html><html lang="zh-Hant"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{html.escape(title)}</title><meta name="description" content="{html.escape(description)}">{noindex}
+<link rel="canonical" href="{html.escape(canonical)}"><link rel="icon" type="image/png" href="/favicon.png">
+<meta property="og:type" content="website"><meta property="og:title" content="{html.escape(title)}">
+<meta property="og:description" content="{html.escape(description)}">
+<meta property="og:url" content="{html.escape(canonical)}">{image_meta}
+<meta name="twitter:card" content="{twitter_card}">
+{_GA}<style>{_GUIDE_CSS}{_CAR_CSS}</style><script type="application/ld+json">{vehicle_ld}</script></head><body>
+<header><div class="wrap"><div class="kicker">台北鎔德 BMW・車輛詳情</div>
+<h1>{html.escape(label)}</h1><p class="car-summary"><strong class="car-price">{html.escape(price_text)}</strong>
+<span>{html.escape(mileage_text)}</span><span class="tag{status_class}">{status}</span></p></div></header>
+<main><div class="wrap">{gallery}
+<section class="card"><h2>車輛規格</h2><table class="car-specs"><tbody>{rows}</tbody></table></section>
+{actions}</div></main>
+<footer><div class="wrap">陳廷睿｜台北鎔德 BMW 原廠認證中古車銷售顧問<br>
+<a href="tel:+886975827922">0975-827-922</a></div></footer>
+{_CAR_GALLERY_JS if photos else ''}</body></html>"""
+    resp = Response(doc, mimetype="text/html")
+    resp.headers["Cache-Control"] = (
+        "public, max-age=300" if PUBLIC_LAUNCH else "private, no-store")
+    return resp
 
 
 @app.route("/guide/bmw-certified")
@@ -796,15 +983,18 @@ def robots():
 def sitemap():
     if not PUBLIC_LAUNCH:
         return Response("Not Found", status=404, mimetype="text/plain")
-    lastmod = str(_get_snapshot().get("fetched_at") or "")[:10]
+    snap = _get_snapshot()
+    lastmod = html.escape(str(snap.get("fetched_at") or "")[:10])
     urls = ["/", "/guide/bmw-certified", "/guide/x3", "/guide/x5",
             "/guide/320i", "/guide/520i", "/guide/x1", "/guide/i4",
             "/guide/loan"]
+    urls.extend(f"/car/{car_id}" for c in snap["cars"]
+                if (car_id := _car_id(c)) is not None)
     body = (
         '<?xml version="1.0" encoding="UTF-8"?>'
         '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
         + "".join(
-            f"<url><loc>{SITE_URL}{u}</loc>"
+            f"<url><loc>{html.escape(SITE_URL + u)}</loc>"
             + (f"<lastmod>{lastmod}</lastmod>" if lastmod else "")
             + "</url>"
             for u in urls)
