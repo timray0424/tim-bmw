@@ -918,7 +918,7 @@ fetch('https://tim-bmw.com/api/cars').then(r=>r.ok?r.json():null).then(d=>{
     if(more)more.addEventListener('click',function(e){if(e.target.closest('a')){more.classList.remove('open');var b=document.getElementById('moreBtn');if(b)b.setAttribute('aria-expanded','false');}});
     var hero=document.createElement('div');hero.className='a-hero';
     var raw=getComputedStyle(header).getPropertyValue('--hero')||'';
-    var m=raw.match(/url\(["']?(data:[^"')]+)["']?\)/);
+    var m=raw.match(/url\(["']?([^"')]+)["']?\)/);
     if(m){var img=document.createElement('img');img.src=m[1];img.alt='台北鎔德 BMW 展示中心';hero.appendChild(img);}
     var stats=header.querySelector('.stats');
     header.querySelector('.wrap').appendChild(hero);
