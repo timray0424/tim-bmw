@@ -333,7 +333,9 @@ def design_asset(fname):
     p = (_DESIGN_DIR / fname).resolve()
     if _DESIGN_DIR.resolve() not in p.parents or not p.is_file():
         return Response("not found", status=404)
-    return Response(p.read_bytes(), mimetype=mimetypes.guess_type(p.name)[0] or "application/octet-stream")
+    resp = Response(p.read_bytes(), mimetype=mimetypes.guess_type(p.name)[0] or "application/octet-stream")
+    resp.headers["Cache-Control"] = "public, max-age=604800, immutable"
+    return resp
 
 @app.route("/api/cars")
 def api_cars():
