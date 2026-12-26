@@ -525,6 +525,21 @@ def _guide_page(path, title, meta, h1, lead, body_html, faq=None):
                           for q, a in faq],
                   }, ensure_ascii=False)
                   + "</script>")
+    article_ld = ('<script type="application/ld+json">'
+                  + json.dumps({
+                      "@context": "https://schema.org",
+                      "@type": "Article",
+                      "headline": h1,
+                      "description": meta,
+                      "inLanguage": "zh-Hant-TW",
+                      "author": {"@type": "Person", "name": "陳廷睿",
+                                 "jobTitle": "BMW 原廠認證中古車銷售顧問",
+                                 "worksFor": {"@type": "Organization",
+                                              "name": "台北依鎔德"}},
+                      "publisher": {"@type": "Person", "name": "陳廷睿"},
+                      "mainEntityOfPage": canonical,
+                  }, ensure_ascii=False)
+                  + "</script>")
     noindex = "" if PUBLIC_LAUNCH else \
         '<meta name="robots" content="noindex, nofollow">'
     doc = f"""<!DOCTYPE html><html lang="zh-Hant"><head><meta charset="utf-8">
@@ -539,13 +554,13 @@ def _guide_page(path, title, meta, h1, lead, body_html, faq=None):
 <meta property="og:url" content="{canonical}">
 <meta property="og:image" content="{SITE_URL}/og.png">
 <meta name="twitter:card" content="summary_large_image">
-{_GA}<style>{_GUIDE_CSS}</style>{faq_ld}</head><body>
+{_GA}<style>{_GUIDE_CSS}</style>{article_ld}{faq_ld}</head><body>
 <header><div class="wrap"><div class="kicker">買車指南・TIM-BMW.COM</div>
 <h1>{html.escape(h1)}</h1><p>{html.escape(lead)}</p></div></header>
 <main><div class="wrap">{body_html}</div></main>
 <footer><div class="wrap"><b style="color:#fff">陳廷睿｜台北鎔德 原廠認證中古車銷售顧問</b><br>
 114 台北市內湖區行善路 48 巷 15 號（內湖中古車展示中心）・行動電話 0975-827-922<br>
-買車指南：<a href="/guide/bmw-certified">原廠認證中古車</a>・<a href="/guide/x3">X3 行情</a>・<a href="/guide/x5">X5 行情</a>・<a href="/guide/loan">貸款試算</a>・<a href="/">看全部現車</a><br>
+買車指南：<a href="/guide/bmw-certified">原廠認證中古車</a>・<a href="/guide/x3">X3 行情</a>・<a href="/guide/x5">X5 行情</a>・<a href="/guide/320i">320i 行情</a>・<a href="/guide/520i">520i 行情</a>・<a href="/guide/x1">X1 行情</a>・<a href="/guide/i4">i4 行情</a>・<a href="/guide/loan">貸款試算</a>・<a href="/">看全部現車</a><br>
 車源資料來源：BMW BPS 原廠認證中古車官方網站，僅供參考，實際以實車與正式合約為準。本站為銷售顧問個人頁面，非 BMW 官方網站。<br>
 © 2026 陳廷睿 tim-bmw.com・本站文字與排版未經同意請勿轉載複製。</div></footer>
 </body></html>"""
@@ -607,9 +622,15 @@ def guide_certified():
         body, faq)
 
 
-def _guide_series(series, intro, extra_title, extra_html):
+def _guide_series(series, intro, extra_title, extra_html, model=None):
     snap = _get_snapshot()
-    cars = _series_cars(snap, series)
+    if model:
+        cars = sorted(
+            [c for c in snap["cars"]
+             if str(c.get("model_name") or "").startswith(model)],
+            key=lambda c: float(c.get("price") or 0))
+    else:
+        cars = _series_cars(snap, series)
     updated = html.escape(str(snap.get("fetched_at") or "")[:10])
     rng = _price_range(cars)
     body = f"""
@@ -624,13 +645,24 @@ def _guide_series(series, intro, extra_title, extra_html):
 {_cta([(f"看 {series} 現車", "/#cats", ""), ("預約找車", "/#alert", "ghost"),
         (f"LINE 問 {series}", _LINE_URL, "line")])}
 """
+    faq = [
+        (f"BMW {series} 中古車現在多少錢？",
+         f"目前台北鎔德有 {len(cars)} 台 {series}，價格區間 {rng} 萬，年份、里程與認證別逐台列在本頁，資料更新日期標示清楚。"),
+        (f"{series} 可以貸款或換購嗎？",
+         "可以。先用站上車貸試算抓月付預算，換購可先免費估愛車價格，再談差額。"),
+        ("賞車地點在哪裡？",
+         "台北市內湖區行善路 48 巷 15 號。建議先 LINE 跟陳廷睿約時間，確認車還在再過來。"),
+    ]
+    faq_html = "".join(f"<h3>{html.escape(q)}</h3><p>{html.escape(a)}</p>"
+                       for q, a in faq)
+    body += f'<section class="card faq"><h2>常見問題</h2>{faq_html}</section>'
     return _guide_page(
         f"/guide/{series.lower()}",
         f"BMW {series} 中古車價格行情｜台北鎔德現車年份里程對照 — 陳廷睿",
         f"BMW {series} 中古車目前價格區間 {rng} 萬，台北鎔德 {len(cars)} 台真實車源的年份、里程、認證別逐台列出，資料更新日期標示清楚。",
         f"BMW {series} 中古車價格行情",
         f"台北鎔德 {len(cars)} 台 {series} 現車，{rng} 萬，年份里程逐台對照。",
-        body)
+        body, faq)
 
 
 @app.route("/guide/x3")
@@ -651,6 +683,44 @@ def guide_x5():
         "<p>常跑長途、里程高的人，25d／30d 柴油的扭力和油耗很有感；市區短程為主、喜歡安靜順暢，40i 汽油比較合適。M50i 則是給想要 V8 性能的人，買之前先想清楚用車情境，我也可以陪你試乘比較。</p>")
 
 
+@app.route("/guide/320i")
+def guide_320i():
+    return _guide_series(
+        "320i",
+        "320i 是 3 系列最主流的動力，中古車價格主要差在年份、里程、車型（Sedan／Touring／Gran Turismo）和認證別。",
+        "320i 怎麼挑？",
+        "<p>通勤為主看 Sedan 就夠，載東西多選 Touring，Gran Turismo 後座和行李廂空間更好。同預算先比年份和里程，再看保固條件，我陪你逐台比。</p>",
+        model="320i")
+
+
+@app.route("/guide/520i")
+def guide_520i():
+    return _guide_series(
+        "520i",
+        "520i 是 5 系列入門動力，舒適和配備兼顧，中古車價格差在年份、里程、Sedan 還是 Touring、認證別。",
+        "520i 適合誰？",
+        "<p>想要行政房車的舒適、又不想負擔大排量稅金和油耗，520i 很合適。常載家人或行李選 Touring，商務接待選 Sedan。</p>",
+        model="520i")
+
+
+@app.route("/guide/x1")
+def guide_x1():
+    return _guide_series(
+        "X1",
+        "X1 是 BMW 入門休旅，市區好開、空間夠用，中古車價格差在年份、里程、動力（18i／20i）和認證別。",
+        "X1 還是 X3？",
+        "<p>市區通勤、停車位不大，X1 靈活又省；常載全家出遊、想要更大空間和動力，再往 X3 看。兩台我都有現車，可以同天試乘比較。</p>")
+
+
+@app.route("/guide/i4")
+def guide_i4():
+    return _guide_series(
+        "i4",
+        "i4 是 BMW 純電轎跑，中古車價格差在年份、里程、版本（eDrive40 後驅／M50 雙馬達性能）和認證別。",
+        "買 i4 要注意什麼？",
+        "<p>先確認家裡或公司能不能裝充電樁，再看日常里程。eDrive40 續航和日常使用平衡，M50 性能強但價格也高。電池保固條件我會逐台說明。</p>")
+
+
 @app.route("/guide/loan")
 def guide_loan():
     body = f"""
@@ -664,13 +734,24 @@ def guide_loan():
 <p>先用試算工具抓出你舒服的月付範圍，再回頭挑車，順序對了，買車壓力小很多。需要我幫你依個人條件確認利率和期數，LINE 告訴我預算和想看的車就好。</p></section>
 {_cta([("打開車貸試算", "/#loan", ""), ("LINE 問貸款", _LINE_URL, "line")])}
 """
+    faq = [
+        ("中古車貸款利率多少？",
+         "實際利率依個人信用條件和車齡核定，試算工具是幫你抓預算，不是核貸承諾。LINE 告訴我預算，我幫你確認。"),
+        ("可以全額貸款嗎？",
+         "依個人條件和車輛核定，頭期款多一點通常核貸更穩、月付也更低。"),
+        ("有換購嗎？",
+         "有。先免費估你的愛車價格，再談換購差額，不用先決定買不買。"),
+    ]
+    faq_html = "".join(f"<h3>{html.escape(q)}</h3><p>{html.escape(a)}</p>"
+                       for q, a in faq)
+    body += f'<section class="card faq"><h2>常見問題</h2>{faq_html}</section>'
     return _guide_page(
         "/guide/loan",
         "BMW 中古車貸款試算｜月付怎麼算、利率要注意什麼 — 陳廷睿",
         "中古車貸款月付試算方式、期數和頭期款的影響，用站上計算機先抓預算，再 LINE 確認你的個人條件。",
         "BMW 中古車貸款試算",
         "月付怎麼算、期數和頭期款怎麼抓，先算清楚再挑車。",
-        body)
+        body, faq)
 
 
 # LINE/社群分享預覽圖與網站圖示（官方 LINE 頭像同款）
@@ -715,6 +796,7 @@ def sitemap():
         return Response("Not Found", status=404, mimetype="text/plain")
     lastmod = str(_get_snapshot().get("fetched_at") or "")[:10]
     urls = ["/", "/guide/bmw-certified", "/guide/x3", "/guide/x5",
+            "/guide/320i", "/guide/520i", "/guide/x1", "/guide/i4",
             "/guide/loan"]
     body = (
         '<?xml version="1.0" encoding="UTF-8"?>'
