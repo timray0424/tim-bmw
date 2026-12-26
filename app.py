@@ -11,6 +11,7 @@
                     （網域待用戶確認，確認後改此變數即可，不用改程式）
   IMPORT_TOKEN      車源快照推送密鑰（POST /api/import 用，header
                     X-Import-Token）。未設定時 import 一律拒絕。
+  TRUST_PROXY=1     限流採用 Render 入口附加的 X-Forwarded-For 最右一跳。
 安全防護比照 haopai.tw 公開站：限流、擋惡意/訓練爬蟲、安全標頭、HSTS。
 車源：啟動時載入同目錄 cars.json 種子快照，之後由 push_cars.py
 推送式更新（POST /api/import），首頁與 /guide/* 指南頁讀同一份快照。
@@ -25,8 +26,11 @@ import json
 import math
 import os
 import re
+import tempfile
 import threading
 import time
+from collections import OrderedDict, deque
+from ipaddress import ip_address
 from pathlib import Path
 from urllib.parse import quote
 
@@ -51,91 +55,175 @@ app = Flask(__name__)
 # 車源快照推送約數百 KB，放寬到 5MB 仍保留上限擋超大請求
 app.config["MAX_CONTENT_LENGTH"] = 5 * 1024 * 1024
 
-# --- 車源快照（種子檔 + 推送更新，記憶體保存；重啟回到種子檔）---
+# --- 車源快照（首次用種子檔，後續用最近成功寫入的更新）---
 _SNAPSHOT_PATH = Path(__file__).with_name("cars.json")
 _RUNTIME_SNAPSHOT_PATH = Path(__file__).with_name("cars-runtime.json")
 _snapshot_lock = threading.Lock()
 
+_CAR_TEXT = (
+    "address", "color_category_name", "color_name", "county", "district",
+    "kit_name", "model_engine", "model_name", "model_type", "no", "series_name",
+    "show_name", "source_no", "status_name", "store", "transmission",
+)
+_CAR_NUMBERS = (
+    "authtype", "displacement", "fac_month", "fac_year", "lic_month",
+    "lic_year", "mileage", "status",
+)
+_PHOTO_FIELDS = ("filename", "url", "path")
+_POWER_FIELDS = (
+    "engine", "hp", "power_hp", "torque", "accel", "zero100",
+    "consumption", "range", "transmission",
+)
+_DIMENSION_FIELDS = ("length", "width", "height", "wheelbase", "trunk", "luggage", "weight")
+_SPEC_GROUPS = (("power", _POWER_FIELDS), ("dimensions", _DIMENSION_FIELDS))
+_SPEC_LISTS = ("equipment", "features")
+_PREVIEW_FIELDS = ("vin", "model", "info", "price")
+
+
+def _select_fields(data, fields):
+    return {key: data[key] for key in fields if key in data}
+
+
+def _valid_number(value, scale=1):
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        return False
+    try:
+        number = float(value)
+    except (ValueError, OverflowError):
+        return False
+    return number >= 0 and math.isfinite(number * scale)
+
+
+def _valid_spec_fields(spec, fields):
+    return isinstance(spec, dict) and all(
+        value is None or isinstance(value, str) or _valid_number(value)
+        for value in _select_fields(spec, fields).values()
+    )
+
+
+def _valid_spec(spec):
+    return (
+        _valid_spec_fields(spec, _POWER_FIELDS + _DIMENSION_FIELDS)
+        and all(spec.get(key) is None or _valid_spec_fields(spec[key], fields)
+                for key, fields in _SPEC_GROUPS)
+        and all(spec.get(key) is None or (
+                    isinstance(spec[key], list) and all(isinstance(v, str) for v in spec[key]))
+                for key in _SPEC_LISTS)
+    )
+
+
+def _valid_photo(photo):
+    return isinstance(photo, str) or (
+        isinstance(photo, dict) and all(
+            value is None or isinstance(value, str)
+            for value in _select_fields(photo, _PHOTO_FIELDS).values()
+        )
+    )
+
 
 def _valid_snapshot(data):
-    """驗證快照結構：dict、cars 非空 list、每台有 id/price/series_name。"""
-    if not isinstance(data, dict):
+    """驗證車源必填欄位、可選欄位與前端使用的巢狀結構。"""
+    if not isinstance(data, dict) or not isinstance(data.get("fetched_at", ""), str):
         return False
     cars = data.get("cars")
     if not isinstance(cars, list) or not cars:
         return False
+    ids = set()
     for c in cars:
         if not isinstance(c, dict):
             return False
-        car_id, price, series = c.get("id"), c.get("price"), c.get("series_name")
-        if (isinstance(car_id, bool) or not isinstance(car_id, (int, str))
-                or not str(car_id).isdigit()):
+        car_id = c.get("id")
+        if isinstance(car_id, int) and not isinstance(car_id, bool):
+            numeric_id = car_id
+        elif isinstance(car_id, str) and re.fullmatch(r"[0-9]{1,16}", car_id):
+            numeric_id = int(car_id)
+        else:
             return False
-        if isinstance(price, bool) or not isinstance(price, (int, float, str)):
+        if not 0 <= numeric_id <= 2**53 - 1 or numeric_id in ids:
             return False
-        try:
-            price = float(price)
-        except (TypeError, ValueError, OverflowError):
+        ids.add(numeric_id)
+        series = c.get("series_name")
+        if (not isinstance(series, str) or not series.strip()
+                or not _valid_number(c.get("price"), 10000)):
             return False
-        if not (price >= 0 and price < float("inf")):
+        if any(c.get(key) is not None and not isinstance(c[key], str)
+               for key in (*_CAR_TEXT, "status_bps")):
             return False
-        if not isinstance(series, str) or not series.strip():
+        if any(c.get(key) is not None and not _valid_number(c[key])
+               for key in (*_CAR_NUMBERS, "status_bps_code")):
+            return False
+        if c.get("photo") is not None and not _valid_photo(c["photo"]):
+            return False
+        photos = c.get("photos")
+        if photos is not None and (not isinstance(photos, list) or not all(map(_valid_photo, photos))):
+            return False
+        if c.get("spec") is not None and not _valid_spec(c["spec"]):
             return False
     return True
 
 
-def _load_seed_snapshot():
-    snapshots = []
-    for path in (_SNAPSHOT_PATH, _RUNTIME_SNAPSHOT_PATH):
+def _load_persisted(runtime, seed, validate, default):
+    for path in (runtime, seed):
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
-            if _valid_snapshot(data):
-                data["total"] = len(data["cars"])
-                snapshots.append(data)
-        except Exception:
-            pass
-    if snapshots:
-        return max(snapshots, key=lambda data: str(data.get("fetched_at") or ""))
-    return {"fetched_at": "", "dealer": "台北鎔德", "total": 0, "cars": []}
+        except (OSError, ValueError, RecursionError):
+            continue
+        if validate(data):
+            return data
+    return default
 
 
-_snapshot = _load_seed_snapshot()
+def _write_json_atomic(path, data):
+    temp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
+                                         prefix=f".{path.name}.", delete=False) as temp:
+            temp_path = Path(temp.name)
+            json.dump(data, temp, ensure_ascii=False, allow_nan=False)
+            temp.flush()
+            os.fsync(temp.fileno())
+        os.replace(temp_path, path)
+        temp_path = None
+    finally:
+        if temp_path is not None:
+            temp_path.unlink(missing_ok=True)
+
+
+_snapshot = _load_persisted(
+    _RUNTIME_SNAPSHOT_PATH, _SNAPSHOT_PATH, _valid_snapshot, {"cars": []}
+)
 
 # --- 已預訂判定：官網有車、內部可售清單沒有 → 已預訂 ---
 # 內部清單（車身碼後 7 碼）種子檔 + POST /api/import-internal-vins 更新；
 # 清單不存在或空則不套用，避免誤殺。原狀態保留於 status_bps 供還原。
 _INTERNAL_VINS_PATH = Path(__file__).with_name("internal-vins.json")
+_RUNTIME_INTERNAL_VINS_PATH = Path(__file__).with_name("internal-vins-runtime.json")
 
 
 def _valid_internal_vins(data):
     """驗證內部清單：dict、vins 為非空字串 list（空清單拒絕，防誤殺）。"""
-    if not isinstance(data, dict):
+    if not isinstance(data, dict) or not isinstance(data.get("updated_at", ""), str):
         return False
     vins = data.get("vins")
     return (isinstance(vins, list) and bool(vins)
             and all(isinstance(v, str) and v.strip() for v in vins))
 
 
-def _load_seed_internal_vins():
-    try:
-        data = json.loads(_INTERNAL_VINS_PATH.read_text(encoding="utf-8"))
-        if _valid_internal_vins(data):
-            return {"updated_at": data.get("updated_at", ""),
-                    "vins": {v.strip() for v in data["vins"]}}
-    except Exception:
-        pass
-    return {"updated_at": "", "vins": set()}
+def _normalize_internal_vins(data):
+    return {"updated_at": data.get("updated_at", ""),
+            "vins": {v.strip() for v in data["vins"]}}
 
 
-_internal_vins = _load_seed_internal_vins()
+_internal_vins = _normalize_internal_vins(_load_persisted(
+    _RUNTIME_INTERNAL_VINS_PATH, _INTERNAL_VINS_PATH, _valid_internal_vins, {"vins": []}
+))
 
 
-def _apply_reserved_rule(cars):
+def _apply_reserved_rule(cars, vins):
     """官網有、內部可售沒有 → 已預訂；回到清單內則還原 BPS 原狀態。
 
-    回傳被強制改狀態的台數。呼叫端須持有 _snapshot_lock（啟動時除外）。
+    回傳被強制改狀態的台數。只修改尚未發布的快照。
     """
-    vins = _internal_vins.get("vins") or set()
     if not vins:
         return 0
     forced = 0
@@ -154,46 +242,40 @@ def _apply_reserved_rule(cars):
     return forced
 
 
-_apply_reserved_rule(_snapshot.get("cars", []))
+_apply_reserved_rule(_snapshot["cars"], _internal_vins["vins"])
 
 # --- 入庫整備中・搶先看（種子檔 + 推送更新；官網上架自動移出）---
 _PREVIEW_PATH = Path(__file__).with_name("preview.json")
+_RUNTIME_PREVIEW_PATH = Path(__file__).with_name("preview-runtime.json")
 
 
 def _valid_preview(data):
     """驗證 preview 結構：dict、preview 為 list、每台有 vin/model。"""
-    if not isinstance(data, dict):
+    if not isinstance(data, dict) or not isinstance(data.get("updated_at", ""), str):
         return False
     items = data.get("preview")
     if not isinstance(items, list):
         return False
     for c in items:
-        if not isinstance(c, dict) or not c.get("vin") or not c.get("model"):
+        if not isinstance(c, dict) or any(
+            not isinstance(c.get(key), str) or not c[key].strip() for key in ("vin", "model")
+        ):
+            return False
+        if c.get("info") is not None and not isinstance(c["info"], str):
+            return False
+        price = c.get("price")
+        if price is not None and not isinstance(price, str) and not _valid_number(price):
             return False
     return True
 
 
-def _load_seed_preview():
-    try:
-        data = json.loads(_PREVIEW_PATH.read_text(encoding="utf-8"))
-        if _valid_preview(data):
-            return data
-    except Exception:
-        pass
-    return {"updated_at": "", "preview": []}
+_preview = _load_persisted(_RUNTIME_PREVIEW_PATH, _PREVIEW_PATH, _valid_preview, {"preview": []})
 
 
-_preview = _load_seed_preview()
-
-
-def _get_preview():
+def _preview_items(data, snapshot):
     """回傳搶先看清單，自動過濾已出現在車源快照（官網上架）的車。"""
-    with _snapshot_lock:
-        listed = {str(c.get("no") or "") for c in _snapshot.get("cars", [])}
-        items = [c for c in _preview.get("preview", [])
-                 if str(c.get("vin") or "") not in listed]
-        return {"updated_at": _preview.get("updated_at", ""),
-                "total": len(items), "preview": items}
+    listed = {c.get("no") for c in snapshot["cars"]}
+    return [c for c in data["preview"] if c["vin"] not in listed]
 
 
 def _get_snapshot():
@@ -207,16 +289,22 @@ _BAD_BOTS = re.compile(
     r"google-extended|meta-externalagent|dataforseo|blexbot",
     re.I,
 )
-_rate = {}  # ip -> [timestamps]
+_RATE_WINDOW = 60
+_RATE_LIMIT = 300
+_RATE_MAX_IPS = 20000
+_rate = OrderedDict()  # ip -> deque[timestamps]，依最後一次計入的時間排序
 _rate_lock = threading.Lock()
 
 
 def _client_ip():
     if os.environ.get("TRUST_PROXY") == "1":
-        forwarded = (request.headers.get("CF-Connecting-IP")
-                     or request.headers.get("X-Forwarded-For"))
-        if forwarded:
-            return forwarded.split(",")[0].strip()
+        # Render 入口附加一跳，從右側只取該跳。
+        forwarded = request.headers.get("X-Forwarded-For", "").rpartition(",")[2].strip()
+        if "%" not in forwarded:
+            try:
+                return str(ip_address(forwarded))
+            except ValueError:
+                pass
     return request.remote_addr or "?"
 
 
@@ -241,20 +329,26 @@ def _guard():
     if not is_import and _BAD_BOTS.search(ua):
         return jsonify({"error": "forbidden"}), 403
     # 限流：一般頁面 300/分（正常使用者遠低於此）
-    now = time.time()
     ip = _client_ip()
     with _rate_lock:
-        hits = [t for t in _rate.get(ip, []) if now - t < 60]
-        if len(hits) >= 300:
+        now = time.monotonic()
+        cutoff = now - _RATE_WINDOW
+        while _rate and next(iter(_rate.values()))[-1] <= cutoff:
+            _rate.popitem(last=False)
+        hits = _rate.get(ip)
+        if hits is None:
+            if len(_rate) >= _RATE_MAX_IPS:
+                _rate.popitem(last=False)
+            hits = _rate[ip] = deque()
+        while hits and hits[0] <= cutoff:
+            hits.popleft()
+        if len(hits) >= _RATE_LIMIT:
             resp = jsonify({"error": "rate limited"})
             resp.status_code = 429
-            resp.headers["Retry-After"] = "60"
+            resp.headers["Retry-After"] = str(_RATE_WINDOW)
             return resp
         hits.append(now)
-        _rate[ip] = hits
-        if len(_rate) > 20000:  # 防記憶體膨脹：清掉過期 IP
-            for k in [k for k, v in _rate.items() if not v or now - v[-1] > 60]:
-                del _rate[k]
+        _rate.move_to_end(ip)
     return None
 
 
@@ -312,11 +406,51 @@ def site_asset(fname):
     resp.headers["Cache-Control"] = "public, max-age=604800, immutable"
     return resp
 
+def _public_car(car):
+    public = _select_fields(car, ("id", "price") + _CAR_TEXT + _CAR_NUMBERS)
+    if "photo" in car:
+        public["photo"] = _public_photo(car["photo"])
+    if isinstance(car.get("photos"), list):
+        public["photos"] = [_public_photo(photo) for photo in car["photos"]]
+    spec = car.get("spec")
+    if spec is not None:
+        public_spec = _select_fields(spec, _POWER_FIELDS + _DIMENSION_FIELDS + _SPEC_LISTS)
+        for key, fields in _SPEC_GROUPS:
+            if spec.get(key) is not None:
+                public_spec[key] = _select_fields(spec[key], fields)
+        public["spec"] = public_spec
+    return public
+
+
+def _public_photo(photo):
+    return _select_fields(photo, _PHOTO_FIELDS) if isinstance(photo, dict) else photo
+
+
 @app.route("/api/cars")
 def api_cars():
-    resp = jsonify(_get_snapshot())
-    resp.headers["Cache-Control"] = "public, max-age=60"
+    snapshot = _get_snapshot()
+    cars = [_public_car(c) for c in snapshot["cars"]]
+    resp = jsonify(fetched_at=snapshot.get("fetched_at", ""), total=len(cars), cars=cars)
+    resp.headers["Cache-Control"] = "no-store"
     return resp
+
+
+def _persist_import(path, data):
+    try:
+        _write_json_atomic(path, data)
+    except (ValueError, RecursionError):
+        return jsonify(error="invalid JSON data"), 400
+    except OSError:
+        app.logger.error("Could not persist %s", path.name)
+        return jsonify(error="could not persist import"), 503
+    return None
+
+
+def _import_json():
+    try:
+        return request.get_json(silent=True)
+    except RecursionError:
+        return None
 
 
 @app.route("/api/import", methods=["POST"])
@@ -326,23 +460,19 @@ def api_import():
     token = request.headers.get("X-Import-Token", "")
     if not hmac.compare_digest(token, IMPORT_TOKEN):
         return jsonify({"error": "forbidden"}), 403
-    data = request.get_json(silent=True)
+    data = _import_json()
     if not _valid_snapshot(data):
         # 驗證失敗保留舊資料，不讓壞快照蓋掉好車源
         return jsonify({"error": "invalid snapshot"}), 400
-    data["total"] = len(data["cars"])
-    data.setdefault("dealer", "台北鎔德")
     global _snapshot
     with _snapshot_lock:
         # 已預訂判定：官網有、內部可售清單沒有 → 已預訂
-        forced = _apply_reserved_rule(data["cars"])
+        forced = _apply_reserved_rule(data["cars"], _internal_vins["vins"])
+        error = _persist_import(_RUNTIME_SNAPSHOT_PATH, data)
+        if error is not None:
+            return error
         _snapshot = data
-        try:
-            _RUNTIME_SNAPSHOT_PATH.write_text(
-                json.dumps(data, ensure_ascii=False), encoding="utf-8")
-        except OSError:
-            pass
-    return jsonify({"ok": True, "total": data["total"],
+    return jsonify({"ok": True, "total": len(data["cars"]),
                     "forced_reserved": forced,
                     "fetched_at": data.get("fetched_at", "")})
 
@@ -354,27 +484,35 @@ def api_import_internal_vins():
     token = request.headers.get("X-Import-Token", "")
     if not hmac.compare_digest(token, IMPORT_TOKEN):
         return jsonify({"error": "forbidden"}), 403
-    data = request.get_json(silent=True)
+    data = _import_json()
     if not _valid_internal_vins(data):
         # 空清單/壞資料保留舊清單，不讓判定誤殺全部車源
         return jsonify({"error": "invalid internal vins"}), 400
-    global _internal_vins
+    vins = _normalize_internal_vins(data)
+    global _internal_vins, _snapshot
     with _snapshot_lock:
-        _internal_vins = {"updated_at": data.get("updated_at", ""),
-                          "vins": {v.strip() for v in data["vins"]}}
         # 立即重算目前快照：新不在清單者改已預訂、回到清單者還原
-        forced = _apply_reserved_rule(_snapshot.get("cars", []))
-        reserved = sum(1 for c in _snapshot.get("cars", [])
-                       if c.get("status_name") == "已預訂")
-    return jsonify({"ok": True, "total": len(_internal_vins["vins"]),
-                    "updated_at": _internal_vins["updated_at"],
+        cars = [c.copy() for c in _snapshot["cars"]]
+        forced = _apply_reserved_rule(cars, vins["vins"])
+        reserved = sum(c.get("status_name") == "已預訂" for c in cars)
+        error = _persist_import(_RUNTIME_INTERNAL_VINS_PATH, data)
+        if error is not None:
+            return error
+        _internal_vins = vins
+        _snapshot = {**_snapshot, "cars": cars}
+    return jsonify({"ok": True, "total": len(vins["vins"]),
+                    "updated_at": vins["updated_at"],
                     "forced_reserved": forced, "reserved_total": reserved})
 
 
 @app.route("/api/preview")
 def api_preview():
-    resp = jsonify(_get_preview())
-    resp.headers["Cache-Control"] = "public, max-age=60"
+    with _snapshot_lock:
+        preview, snapshot = _preview, _snapshot
+    items = _preview_items(preview, snapshot)
+    resp = jsonify(updated_at=preview.get("updated_at", ""), total=len(items),
+                   preview=[_select_fields(c, _PREVIEW_FIELDS) for c in items])
+    resp.headers["Cache-Control"] = "no-store"
     return resp
 
 
@@ -385,13 +523,17 @@ def api_import_preview():
     token = request.headers.get("X-Import-Token", "")
     if not hmac.compare_digest(token, IMPORT_TOKEN):
         return jsonify({"error": "forbidden"}), 403
-    data = request.get_json(silent=True)
+    data = _import_json()
     if not _valid_preview(data):
         return jsonify({"error": "invalid preview"}), 400
     global _preview
     with _snapshot_lock:
+        error = _persist_import(_RUNTIME_PREVIEW_PATH, data)
+        if error is not None:
+            return error
         _preview = data
-    return jsonify({"ok": True, "total": _get_preview()["total"],
+        total = len(_preview_items(data, _snapshot))
+    return jsonify({"ok": True, "total": total,
                     "updated_at": data.get("updated_at", "")})
 
 
@@ -587,9 +729,10 @@ def _load_warranty():
     global _warranty_cache
     if _warranty_cache is None:
         try:
-            _warranty_cache = json.loads(_WARRANTY_PATH.read_text(encoding="utf-8"))
-        except Exception:
-            _warranty_cache = {}
+            data = json.loads(_WARRANTY_PATH.read_text(encoding="utf-8"))
+        except (OSError, ValueError, RecursionError):
+            data = None
+        _warranty_cache = data if isinstance(data, dict) else {}
     return _warranty_cache
 
 _CAR_CSS = """
@@ -961,8 +1104,8 @@ def robots():
 def sitemap():
     if not PUBLIC_LAUNCH:
         return Response("Not Found", status=404, mimetype="text/plain")
-    lastmod = str(_get_snapshot().get("fetched_at") or "")[:10]
     snap = _get_snapshot()
+    lastmod = html.escape(snap.get("fetched_at", "")[:10])
     urls = ["/", "/guide/bmw-certified", "/guide/x3", "/guide/x5",
             "/guide/320i", "/guide/520i", "/guide/x1", "/guide/i4",
             "/guide/loan"]

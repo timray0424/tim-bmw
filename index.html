@@ -899,10 +899,9 @@ fetch('/api/preview').then(r=>r.ok?r.json():null).then(d=>{
  if(d&&Array.isArray(d.preview))renderPreview(d.preview);
 }).catch(()=>{});
 
-// 車源自動同步：抓伺服器最新快照，比內嵌新才取代並重跑渲染，失敗保留內嵌資料
+// 車源自動同步：伺服器快照包含即時收訂狀態，失敗保留內嵌資料
 fetch('/api/cars').then(r=>r.ok?r.json():null).then(d=>{
  if(!d||!Array.isArray(d.cars)||!d.cars.length)return;
- if(String(d.fetched_at||'')<=String(DATA.fetched_at||''))return;
  DATA=d;cars=DATA.cars;initStats();render();renderNew();
  if(/^#car-\d+$/.test(location.hash))detail(+location.hash.slice(5));
 }).catch(()=>{});
