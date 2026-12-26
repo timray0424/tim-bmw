@@ -331,10 +331,34 @@ header .tag{color:var(--gold)}
 .a-nav .mainnav .btn.nav-on{background:linear-gradient(135deg,#cdb27a,#b9975b);color:#fff;border-color:#b9975b;box-shadow:0 8px 22px rgba(185,151,91,.38);transform:translateY(-1px)}
 .a-nav .mainnav .btn.nav-on:hover{background:linear-gradient(135deg,#d8be88,#c3a266)}
 .a-nav .mainnav .btn.gold:not(.nav-on){background:transparent;color:var(--ink);border-color:transparent;box-shadow:none}
-.reveal{opacity:0;transform:translateY(18px);transition:opacity .7s ease,transform .7s ease}
+.reveal{opacity:0;transform:translateY(22px);transition:opacity .9s cubic-bezier(.22,.61,.21,1),transform .9s cubic-bezier(.22,.61,.21,1)}
 .reveal.in{opacity:1;transform:none}
+/* ===== 過場動畫（2026-12-26）：克制淡入＋上移，無彈跳 ===== */
+@keyframes aplusFadeUp{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+@keyframes aplusCardIn{from{opacity:0;transform:translateY(18px)}to{opacity:1;transform:none}}
+.page-enter{animation:aplusFadeUp .55s cubic-bezier(.22,.61,.21,1) both}
+header .wrap{animation:aplusFadeUp .8s cubic-bezier(.22,.61,.21,1) both}
+.hero-claim{animation:aplusFadeUp .8s cubic-bezier(.22,.61,.21,1) .12s both}
+.card,.pv-card{transition:transform .35s cubic-bezier(.22,.61,.21,1),box-shadow .35s ease,border-color .35s ease}
+.card:hover{transform:translateY(-4px);box-shadow:0 18px 40px rgba(0,0,0,.10)}
+.pv-card:hover{transform:translateY(-4px)}
+.card.card-in,.pv-card.card-in{animation:aplusCardIn .6s cubic-bezier(.22,.61,.21,1) both;animation-delay:var(--d,0ms)}
+.modal{background:rgba(5,15,25,0);transition:background .4s ease}
+.modal.open{background:rgba(5,15,25,.7)}
+.modal .box{opacity:0;transform:translateY(16px) scale(.985);transition:opacity .45s cubic-bezier(.22,.61,.21,1),transform .45s cubic-bezier(.22,.61,.21,1)}
+.modal.open .box{opacity:1;transform:none}
+.scen{transition:background .3s ease,color .3s ease,border-color .3s ease}
+.cat{transition:border-color .3s ease,transform .3s ease,box-shadow .3s ease}
+.cat:hover{transform:translateY(-3px)}
 @media(max-width:760px){section{padding:56px 0}.checklist{grid-template-columns:1fr}.eyebrow{font-size:38px}}
-@media(prefers-reduced-motion:reduce){.reveal{opacity:1;transform:none;transition:none}}
+@media(prefers-reduced-motion:reduce){
+.reveal{opacity:1;transform:none;transition:none}
+.page-enter,header .wrap,.hero-claim,.card.card-in,.pv-card.card-in{animation:none}
+.card,.pv-card,.cat,.scen,.modal,.modal .box{transition:none}
+.modal{background:rgba(5,15,25,.7)}
+.modal .box{opacity:1;transform:none}
+.card:hover,.pv-card:hover,.cat:hover{transform:none}
+}
 /* 入庫整備中 A+ 風格：淺底留白、金色單一強調 */
 #preview{background:#f5f5f7;color:var(--ink)}
 #preview h2{color:var(--ink)}
@@ -908,16 +932,59 @@ fetch('https://tim-bmw.com/api/cars').then(r=>r.ok?r.json():null).then(d=>{
     if(moreBtn&&['loan','faq','about'].indexOf(key)>=0)moreBtn.classList.add('nav-on');
   }
   window.__setNavOn=setNavOn;
+  var REDUCED=matchMedia('(prefers-reduced-motion: reduce)').matches;
+  // 頁面切換過場：目標區塊淡入＋上移
+  function pageEnter(id){
+    if(REDUCED||!id)return;
+    var el=document.getElementById(id);if(!el)return;
+    el.classList.remove('page-enter');void el.offsetWidth;el.classList.add('page-enter');
+    el.addEventListener('animationend',function h(){el.classList.remove('page-enter');el.removeEventListener('animationend',h)});
+  }
+  // 車卡進場 stagger（只在切換/選車系/情境時觸發，搜尋打字不重播）
+  function staggerCards(){
+    if(REDUCED)return;
+    document.querySelectorAll('#grid .card,#newGrid .card,#previewGrid .pv-card').forEach(function(c,i){
+      c.style.setProperty('--d',(Math.min(i%12,11)*45)+'ms');
+      c.classList.remove('card-in');void c.offsetWidth;c.classList.add('card-in');
+    });
+  }
+  window.__staggerCards=staggerCards;
   ['showPage','showHome','showAllCars','showEstimate'].forEach(function(fn){
     var orig=window[fn];if(typeof orig!=='function')return;
     window[fn]=function(){
       var r=orig.apply(this,arguments);
-      if(fn==='showPage')setNavOn(arguments[0]);
-      else if(fn==='showEstimate')setNavOn('estimate');
-      else setNavOn('home');
+      if(fn==='showPage'){setNavOn(arguments[0]);pageEnter(arguments[0]);}
+      else if(fn==='showEstimate'){setNavOn('estimate');pageEnter('estimate');}
+      else if(fn==='showAllCars'){setNavOn('home');pageEnter('cars');}
+      else{setNavOn('home');pageEnter('cats');}
+      requestAnimationFrame(staggerCards);
       return r;
     };
   });
+  if(typeof window.selectSeries==='function'){
+    var _sel=window.selectSeries;
+    window.selectSeries=function(){var r=_sel.apply(this,arguments);requestAnimationFrame(staggerCards);return r;};
+  }
+  // 詳情 modal 開關動畫：開淡入上移、關淡出後才隱藏
+  var modalEl=document.getElementById('modal');
+  if(modalEl&&typeof window.detail==='function'){
+    var _detail=window.detail;
+    window.detail=function(){
+      var r=_detail.apply(this,arguments);
+      if(REDUCED){modalEl.classList.add('open');}
+      else{modalEl.classList.remove('open');requestAnimationFrame(function(){requestAnimationFrame(function(){modalEl.classList.add('open')})});}
+      return r;
+    };
+  }
+  if(modalEl&&typeof window.closeModal==='function'){
+    var _close=window.closeModal,_closing=false;
+    window.closeModal=function(){
+      if(REDUCED||_closing||!modalEl.classList.contains('open')){modalEl.classList.remove('open');return _close.apply(this,arguments);}
+      _closing=true;modalEl.classList.remove('open');
+      var self=this,args=arguments;
+      setTimeout(function(){_closing=false;_close.apply(self,args);},320);
+    };
+  }
   window.addEventListener('hashchange',function(){
     var h=location.hash.slice(1);
     setNavOn(['preview','alert','estimate','loan','faq','about','new'].indexOf(h)>=0?h:'home');
@@ -944,13 +1011,16 @@ fetch('https://tim-bmw.com/api/cars').then(r=>r.ok?r.json():null).then(d=>{
       if(was){window.__scenarioFn=null;}
       else{b.classList.add('on');window.__scenarioFn=SCEN[b.dataset.scen];selectedSeries='__all';}
       if(typeof render==='function')render();
+      if(window.__staggerCards)requestAnimationFrame(window.__staggerCards);
       var t=document.getElementById('cars');if(t)t.scrollIntoView({behavior:'smooth'});
     });
   });
   scenCounts();setTimeout(scenCounts,2500);setTimeout(scenCounts,6000);
-  // 輕量捲動淡入
-  if('IntersectionObserver' in window&&!matchMedia('(prefers-reduced-motion: reduce)').matches){
-    var io=new IntersectionObserver(function(es){es.forEach(function(e){if(e.isIntersecting){e.target.classList.add('in');io.unobserve(e.target)}})},{threshold:.12});
+  // 章節 scroll 淡入：標題/副文/清單逐項 stagger
+  document.querySelectorAll('section .wrap > h2, section .wrap > .sub, .checknote, .scenarios').forEach(function(el){el.classList.add('reveal')});
+  document.querySelectorAll('.checklist .checkitem').forEach(function(el,i){el.style.transitionDelay=(Math.min(i,7)*70)+'ms'});
+  if('IntersectionObserver' in window&&!REDUCED){
+    var io=new IntersectionObserver(function(es){es.forEach(function(e){if(e.isIntersecting){e.target.classList.add('in');io.unobserve(e.target)}})},{threshold:.12,rootMargin:'0px 0px -6% 0px'});
     document.querySelectorAll('.reveal').forEach(function(el){io.observe(el)});
   }else{document.querySelectorAll('.reveal').forEach(function(el){el.classList.add('in')});}
 })();
