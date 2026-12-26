@@ -285,7 +285,7 @@ def index():
 
 # --- 測試站設計三版（test-ui 分支專用，正式站 main 無此段）---
 _DESIGN_DIR = Path(__file__).with_name("designs")
-_DESIGNS = {"a": "a-dark.html", "b": "b-editorial.html", "c": "c-search.html", "apple": "a-full.html", "apple-full": "a-full.html"}
+_DESIGNS = {"a": "a-dark.html", "b": "b-editorial.html", "c": "c-search.html", "apple": "a-full.html", "apple-full": "a-full.html", "a-plus": "a-plus.html"}
 
 _ASSET_FALLBACK = {
     "/design-assets/hero.jpg": "https://bps.bmw.com.tw/uploads/bps/2026-12-23/1798003617_XbPCnU.png",
