@@ -20,6 +20,7 @@ POST /api/import-internal-vins 更新）沒有者，視為已預訂（官網手�
 更新較慢），status_name 強制「已預訂」、原狀態留 status_bps。
 """
 import base64
+import copy
 import hmac
 import html
 import json
@@ -30,6 +31,7 @@ import tempfile
 import threading
 import time
 from collections import OrderedDict, deque
+from datetime import date, datetime, timedelta, timezone
 from ipaddress import ip_address
 from pathlib import Path
 from urllib.parse import quote
@@ -275,7 +277,8 @@ _preview = _load_persisted(_RUNTIME_PREVIEW_PATH, _PREVIEW_PATH, _valid_preview,
 def _preview_items(data, snapshot):
     """回傳搶先看清單，自動過濾已出現在車源快照（官網上架）的車。"""
     listed = {c.get("no") for c in snapshot["cars"]}
-    return [c for c in data["preview"] if c["vin"] not in listed]
+    return [c for c in _dedupe_preview(data["preview"])
+            if c["vin"] not in listed]
 
 
 def _get_snapshot():
@@ -453,6 +456,60 @@ def _import_json():
         return None
 
 
+# --- 匯入冪等性：舊快照不得蓋新資料、同包重放不重寫 ---
+# 車源 fetched_at 為完整 ISO 時間；內部清單/搶先看 updated_at 只有日期，
+# 同日可能多次推送，故日期型只比到日、同日不同內容仍放行（最後一包為準）。
+_TAIPEI = timezone(timedelta(hours=8))
+
+
+def _parse_stamp(value):
+    """回傳 (kind, comparable, local_date)；空/格式錯誤回 None。"""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    text = value.strip()
+    try:
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", text):
+            day = date.fromisoformat(text)
+            return ("date", day, day)
+        moment = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=_TAIPEI)
+    return ("datetime", moment.astimezone(timezone.utc), moment.date())
+
+
+def _stamp_order(incoming, current):
+    """1=較新、0=同時、-1=較舊（stale）；incoming 無效回 None。"""
+    inc = _parse_stamp(incoming)
+    if inc is None:
+        return None
+    cur = _parse_stamp(current)
+    if cur is None:
+        return 1
+    if inc[0] == "date" or cur[0] == "date":
+        left, right = inc[2], cur[2]
+    else:
+        left, right = inc[1], cur[1]
+    return (left > right) - (left < right)
+
+
+def _canonical(data):
+    return json.dumps(data, ensure_ascii=False, sort_keys=True,
+                      separators=(",", ":"))
+
+
+def _dedupe_preview(items):
+    seen, out = set(), []
+    for item in items:
+        vin = item["vin"].strip()
+        if vin in seen:
+            continue
+        seen.add(vin)
+        out.append({**item, "vin": vin})
+    return out
+
+
 @app.route("/api/import", methods=["POST"])
 def api_import():
     if not IMPORT_TOKEN:
@@ -466,15 +523,30 @@ def api_import():
         return jsonify({"error": "invalid snapshot"}), 400
     global _snapshot
     with _snapshot_lock:
+        order = _stamp_order(data.get("fetched_at"), _snapshot.get("fetched_at"))
+        if order is None:
+            return jsonify({"error": "invalid fetched_at"}), 400
+        if order < 0:
+            return jsonify({"error": "stale snapshot",
+                            "current_fetched_at": _snapshot.get("fetched_at", "")}), 409
+        candidate = copy.deepcopy(data)
         # 已預訂判定：官網有、內部可售清單沒有 → 已預訂
-        forced = _apply_reserved_rule(data["cars"], _internal_vins["vins"])
-        error = _persist_import(_RUNTIME_SNAPSHOT_PATH, data)
+        forced = _apply_reserved_rule(candidate["cars"], _internal_vins["vins"])
+        if order == 0:
+            if _canonical(candidate) == _canonical(_snapshot):
+                return jsonify({"ok": True, "duplicate": True,
+                                "total": len(candidate["cars"]),
+                                "forced_reserved": forced,
+                                "fetched_at": candidate.get("fetched_at", "")})
+            return jsonify({"error": "conflicting snapshot",
+                            "current_fetched_at": _snapshot.get("fetched_at", "")}), 409
+        error = _persist_import(_RUNTIME_SNAPSHOT_PATH, candidate)
         if error is not None:
             return error
-        _snapshot = data
-    return jsonify({"ok": True, "total": len(data["cars"]),
+        _snapshot = candidate
+    return jsonify({"ok": True, "total": len(candidate["cars"]),
                     "forced_reserved": forced,
-                    "fetched_at": data.get("fetched_at", "")})
+                    "fetched_at": candidate.get("fetched_at", "")})
 
 
 @app.route("/api/import-internal-vins", methods=["POST"])
@@ -491,11 +563,27 @@ def api_import_internal_vins():
     vins = _normalize_internal_vins(data)
     global _internal_vins, _snapshot
     with _snapshot_lock:
+        order = _stamp_order(data.get("updated_at"), _internal_vins.get("updated_at"))
+        if order is None:
+            return jsonify({"error": "invalid updated_at"}), 400
+        if order < 0:
+            return jsonify({"error": "stale internal vins",
+                            "current_updated_at": _internal_vins.get("updated_at", "")}), 409
+        if order == 0 and vins["vins"] == _internal_vins["vins"]:
+            reserved = sum(c.get("status_name") == "已預訂"
+                           for c in _snapshot["cars"])
+            return jsonify({"ok": True, "duplicate": True,
+                            "total": len(vins["vins"]),
+                            "updated_at": vins["updated_at"],
+                            "forced_reserved": 0, "reserved_total": reserved})
         # 立即重算目前快照：新不在清單者改已預訂、回到清單者還原
         cars = [c.copy() for c in _snapshot["cars"]]
         forced = _apply_reserved_rule(cars, vins["vins"])
         reserved = sum(c.get("status_name") == "已預訂" for c in cars)
-        error = _persist_import(_RUNTIME_INTERNAL_VINS_PATH, data)
+        deduped = list(dict.fromkeys(v.strip() for v in data["vins"]))
+        error = _persist_import(_RUNTIME_INTERNAL_VINS_PATH,
+                                {"updated_at": data.get("updated_at", ""),
+                                 "vins": deduped})
         if error is not None:
             return error
         _internal_vins = vins
@@ -528,11 +616,24 @@ def api_import_preview():
         return jsonify({"error": "invalid preview"}), 400
     global _preview
     with _snapshot_lock:
-        error = _persist_import(_RUNTIME_PREVIEW_PATH, data)
+        order = _stamp_order(data.get("updated_at"), _preview.get("updated_at"))
+        if order is None:
+            return jsonify({"error": "invalid updated_at"}), 400
+        if order < 0:
+            return jsonify({"error": "stale preview",
+                            "current_updated_at": _preview.get("updated_at", "")}), 409
+        items = _dedupe_preview(data["preview"])
+        if order == 0 and _canonical(items) == _canonical(
+                _dedupe_preview(_preview["preview"])):
+            return jsonify({"ok": True, "duplicate": True,
+                            "total": len(_preview_items(_preview, _snapshot)),
+                            "updated_at": data.get("updated_at", "")})
+        normalized = {**data, "preview": items, "total": len(items)}
+        error = _persist_import(_RUNTIME_PREVIEW_PATH, normalized)
         if error is not None:
             return error
-        _preview = data
-        total = len(_preview_items(data, _snapshot))
+        _preview = normalized
+        total = len(_preview_items(normalized, _snapshot))
     return jsonify({"ok": True, "total": total,
                     "updated_at": data.get("updated_at", "")})
 
