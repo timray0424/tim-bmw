@@ -191,9 +191,19 @@ def _write_json_atomic(path, data):
             temp_path.unlink(missing_ok=True)
 
 
+def _strip_equipment(cars):
+    """剝除 BPS equipment 欄位（規配表 PDF 相對路徑，前端未使用；
+    嵌進頁面會被 Googlebot 抽出套本站網域抓取造成 404）。"""
+    for c in cars:
+        if isinstance(c, dict):
+            c.pop("equipment", None)
+    return cars
+
+
 _snapshot = _load_persisted(
     _RUNTIME_SNAPSHOT_PATH, _SNAPSHOT_PATH, _valid_snapshot, {"cars": []}
 )
+_strip_equipment(_snapshot.get("cars", []))
 
 # --- 已預訂判定：官網有車、內部可售清單沒有 → 已預訂 ---
 # 內部清單（車身碼後 7 碼）種子檔 + POST /api/import-internal-vins 更新；
@@ -472,18 +482,24 @@ def _parse_stamp(value):
             day = date.fromisoformat(text)
             return ("date", day, day)
         moment = datetime.fromisoformat(text.replace("Z", "+00:00"))
-    except ValueError:
+        if moment.tzinfo is None:
+            moment = moment.replace(tzinfo=_TAIPEI)
+        return ("datetime", moment.astimezone(timezone.utc), moment.date())
+    except (ValueError, OverflowError):
         return None
-    if moment.tzinfo is None:
-        moment = moment.replace(tzinfo=_TAIPEI)
-    return ("datetime", moment.astimezone(timezone.utc), moment.date())
 
 
 def _stamp_order(incoming, current):
-    """1=較新、0=同時、-1=較舊（stale）；incoming 無效回 None。"""
+    """1=較新、0=同時、-1=較舊（stale）；incoming 無效回 None，超前過多回 "future"。"""
     inc = _parse_stamp(incoming)
     if inc is None:
         return None
+    now = datetime.now(_TAIPEI)
+    if inc[0] == "date":
+        if inc[1] > now.date() + timedelta(days=1):
+            return "future"
+    elif inc[1] > now + timedelta(hours=1):
+        return "future"
     cur = _parse_stamp(current)
     if cur is None:
         return 1
@@ -526,10 +542,13 @@ def api_import():
         order = _stamp_order(data.get("fetched_at"), _snapshot.get("fetched_at"))
         if order is None:
             return jsonify({"error": "invalid fetched_at"}), 400
+        if order == "future":
+            return jsonify({"error": "fetched_at in future"}), 400
         if order < 0:
             return jsonify({"error": "stale snapshot",
                             "current_fetched_at": _snapshot.get("fetched_at", "")}), 409
         candidate = copy.deepcopy(data)
+        _strip_equipment(candidate["cars"])
         # 已預訂判定：官網有、內部可售清單沒有 → 已預訂
         forced = _apply_reserved_rule(candidate["cars"], _internal_vins["vins"])
         if order == 0:
@@ -566,6 +585,8 @@ def api_import_internal_vins():
         order = _stamp_order(data.get("updated_at"), _internal_vins.get("updated_at"))
         if order is None:
             return jsonify({"error": "invalid updated_at"}), 400
+        if order == "future":
+            return jsonify({"error": "updated_at in future"}), 400
         if order < 0:
             return jsonify({"error": "stale internal vins",
                             "current_updated_at": _internal_vins.get("updated_at", "")}), 409
@@ -619,6 +640,8 @@ def api_import_preview():
         order = _stamp_order(data.get("updated_at"), _preview.get("updated_at"))
         if order is None:
             return jsonify({"error": "invalid updated_at"}), 400
+        if order == "future":
+            return jsonify({"error": "updated_at in future"}), 400
         if order < 0:
             return jsonify({"error": "stale preview",
                             "current_updated_at": _preview.get("updated_at", "")}), 409
