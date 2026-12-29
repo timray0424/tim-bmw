@@ -396,9 +396,50 @@ def _headers(resp):
     return resp
 
 
+def _home_html():
+    """首頁靜態數字由目前快照程式產生注入（給不跑 JS 的搜尋/AI 爬蟲看）；
+    index.html 佔位為中性文案，快照異常時退回中性文案，不露過期數字、不 500。"""
+    try:
+        snap = _get_snapshot()
+        cars = snap.get("cars") or []
+        fetched = str(snap.get("fetched_at") or "")[:10]
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", fetched):
+            fetched = ""
+        by_series = {}
+        for c in cars:
+            by_series.setdefault(str(c.get("series_name") or ""), []).append(c)
+
+        def _meta(m):
+            cs = by_series.get(m.group(1), [])
+            prices = [price for c in cs
+                      if (price := _safe_float(c.get("price"))) is not None]
+            if cs and prices:
+                text = f"{len(cs)} 台現車・{_fmt_num(min(prices))} 萬起"
+            elif cs:
+                text = f"{len(cs)} 台現車"
+            else:
+                text = "目前暫無現車"
+            return m.group(0).replace(
+                '<span class="meta">看現車</span>',
+                f'<span class="meta">{text}</span>', 1)
+
+        out = _HTML.replace('<span id="catTotal">多</span>',
+                            f'<span id="catTotal">{len(cars)}</span>', 1)
+        if fetched:
+            out = out.replace('<span id="upd">每日更新</span>',
+                              f'<span id="upd">{fetched}</span>', 1)
+            out = out.replace('<span id="updNew">每日更新</span>',
+                              f'<span id="updNew">{fetched}</span>', 1)
+        out = re.sub(r'data-series="([^"]+)"[^>]*>.*?<span class="meta">看現車</span>',
+                     _meta, out, flags=re.S)
+        return out
+    except Exception:
+        return _HTML
+
+
 @app.route("/")
 def index():
-    resp = Response(_HTML, mimetype="text/html")
+    resp = Response(_home_html(), mimetype="text/html")
     # 頁面含車源價格，短快取讓 Cloudflare 擋流量、更新也不會太舊
     resp.headers["Cache-Control"] = (
         "public, max-age=300" if PUBLIC_LAUNCH else "private, no-store"
@@ -972,8 +1013,12 @@ def car_detail(car_id):
         ("車輛編號", c.get("no")),
     ]
     _w = _load_warranty().get(str(c.get("no") or ""))
-    if _w:
-        specs.append(("原廠保固（新車三年保固）", "到 " + str(_w).replace("-", ".")))
+    try:
+        _w_date = date.fromisoformat(str(_w)) if _w else None
+    except ValueError:
+        _w_date = None
+    if _w_date is not None and _w_date >= datetime.now(_TAIPEI).date():
+        specs.append(("原廠保固（新車三年保固）", "到 " + _w_date.isoformat().replace("-", ".")))
     rows = "".join(f'<tr><th scope="row">{heading}</th><td>{html.escape(str(value or "—"))}</td></tr>'
                    for heading, value in specs)
 
@@ -1058,7 +1103,7 @@ def guide_certified():
 <p><b>精選二手</b>：車況經過檢查，價格通常比同年份認證車更親民，保固條件和認證車不同。適合預算優先、願意自己多做一點功課的人，買之前我一樣會把車況和保固條件講清楚。</p>
 <p>兩種沒有絕對好壞，差別在你願意為「安心」多付多少。看車時我會把同預算的認證車和精選車一起攤開比給你看，你再決定。</p></section>
 <section class="card"><h2>目前鎔德現車</h2>
-<p>目前台北鎔德共有 <b>{len(cars)} 台</b> BMW 中古車，原廠認證 {cert} 台、精選二手 {selected} 台，價格 {_price_range(cars)} 萬。1 系列到 X 系列、電動 i 系列都有，點下面按鈕就能看全部現車和每一台的照片、里程、價格。</p>
+<p>目前台北鎔德共有 <b>{len(cars)} 台</b> BMW 中古車，原廠認證 {cert} 台、精選二手 {selected} 台{"，價格 " + _price_range(cars) + " 萬" if cars else "，目前暫無現車"}。1 系列到 X 系列、電動 i 系列都有，點下面按鈕就能看全部現車和每一台的照片、里程、價格。</p>
 <p class="updated">資料更新：{updated}（車輛售出或收訂後會即時更新）</p></section>
 <section class="card"><h2>賞車地點</h2>
 <p>台北市內湖區行善路 48 巷 15 號（鎔德）。建議先用 LINE 跟我約時間，我先把你想看的車準備好、確認還在不在，免得白跑一趟。</p>
@@ -1087,24 +1132,38 @@ def _guide_series(series, intro, extra_title, extra_html, model=None):
         cars = _series_cars(snap, series)
     updated = html.escape(str(snap.get("fetched_at") or "")[:10])
     rng = _price_range(cars)
+    if cars:
+        stock_line = f"<p>目前台北鎔德有 <b>{len(cars)} 台</b> {series}，價格 {rng} 萬：</p>"
+        meta = (f"BMW {series} 中古車目前價格區間 {rng} 萬，台北鎔德 {len(cars)} 台"
+                "真實車源的年份、里程、認證別逐台列出，資料更新日期標示清楚。")
+        lead = f"台北鎔德 {len(cars)} 台 {series} 現車，{rng} 萬，年份里程逐台對照。"
+        cta_label = f"看 {series} 現車"
+    else:
+        stock_line = (f"<p>目前台北鎔德暫無 {series} 現車。{series} 中古車行情主要差在"
+                      "年份、里程和認證別；用「預約找車」留下條件，有符合的新車上架"
+                      "我會主動通知你，也可以先看其他現車。</p>")
+        meta = (f"BMW {series} 中古車行情說明：目前台北鎔德暫無 {series} 現車，"
+                "可預約找車，有符合的新車上架主動通知；價格依年份、里程、認證別而定。")
+        lead = f"目前暫無 {series} 現車，可預約找車；行情依年份、里程、認證別而定。"
+        cta_label = "看全部現車"
     body = f"""
 <section class="card"><h2>BMW {series} 中古車現在多少錢？</h2>
 <p>{intro}</p>
-<p>目前台北鎔德有 <b>{len(cars)} 台</b> {series}，價格 {rng} 萬：</p>
+{stock_line}
 <table><thead><tr><th>車款</th><th>價格</th><th>里程</th><th>認證別</th></tr></thead>
 <tbody>{_car_rows(cars)}</tbody></table>
 <p class="updated">資料更新：{updated}。點車名看照片與詳情，售出／收訂即時反映。</p></section>
 <section class="card"><h2>{extra_title}</h2>{extra_html}
 <p>找不到想要的年份或顏色？用站上的「預約找車」留下條件，有符合的新車上架我會主動通知你。</p></section>
-{_cta([(f"看 {series} 現車", "/#cats", ""), ("預約找車", "/#alert", "ghost"),
+{_cta([(cta_label, "/#cats", ""), ("預約找車", "/#alert", "ghost"),
         (f"LINE 問 {series}", _LINE_URL, "line")])}
 """
     return _guide_page(
         f"/guide/{series.lower()}",
         f"BMW {series} 中古車價格行情｜台北鎔德現車年份里程對照 — 陳廷睿",
-        f"BMW {series} 中古車目前價格區間 {rng} 萬，台北鎔德 {len(cars)} 台真實車源的年份、里程、認證別逐台列出，資料更新日期標示清楚。",
+        meta,
         f"BMW {series} 中古車價格行情",
-        f"台北鎔德 {len(cars)} 台 {series} 現車，{rng} 萬，年份里程逐台對照。",
+        lead,
         body)
 
 
@@ -1211,6 +1270,9 @@ def robots():
     if PUBLIC_LAUNCH:
         body = (
             "User-agent: *\nAllow: /\n"
+            "User-agent: OAI-SearchBot\nAllow: /\n"
+            "User-agent: Claude-SearchBot\nAllow: /\n"
+            "User-agent: PerplexityBot\nAllow: /\n"
             "User-agent: GPTBot\nDisallow: /\n"
             "User-agent: CCBot\nDisallow: /\n"
             "User-agent: ClaudeBot\nDisallow: /\n"
