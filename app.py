@@ -931,7 +931,7 @@ def _guide_page(path, title, meta, h1, lead, body_html, faq=None):
 <meta property="og:image" content="{SITE_URL}/og.png">
 <meta name="twitter:card" content="summary_large_image">
 {_GA}<style>{_GUIDE_CSS}</style>{article_ld}{faq_ld}</head><body>
-<header><div class="wrap"><div class="kicker">{_SITE_NAME}｜內湖・中和雙店買車指南</div>
+<header><div class="wrap"><div class="kicker">{_SITE_NAME}｜內湖・中和買車指南</div>
 <h1>{html.escape(h1)}</h1><p>{html.escape(lead)}</p></div></header>
 <main><div class="wrap">{body_html}</div></main>
 <footer><div class="wrap">{_CONTACT_FOOTER}<br>
@@ -1026,8 +1026,8 @@ def car_detail(car_id):
     if c is None:
         return Response(f"""<!DOCTYPE html><html lang="zh-Hant"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">{noindex}
-<title>找不到這台車｜台北依鎔德內湖、中和雙店</title><style>{_GUIDE_CSS}</style></head><body>
-<header><div class="wrap"><div class="kicker">台北依鎔德｜內湖・中和雙店</div><h1>找不到這台車</h1></div></header>
+<title>找不到這台車｜台北依鎔德內湖、中和</title><style>{_GUIDE_CSS}</style></head><body>
+<header><div class="wrap"><div class="kicker">台北依鎔德｜內湖・中和</div><h1>找不到這台車</h1></div></header>
 <main><div class="wrap"><section class="card"><p>這台車可能已下架，歡迎回首頁查看內湖、中和兩店的現車。</p>
 <a class="btn" href="/">回首頁</a></section></div></main></body></html>""",
                         status=404, mimetype="text/html", headers={"Cache-Control": "no-store"})
@@ -1192,7 +1192,7 @@ def guide_certified():
 <p><b>原廠認證</b>：車輛通過 BMW 原廠的檢測標準，附原廠保固（保固範圍與年限依車齡和方案而定，我會逐台跟你說明、寫進合約）。適合想買得安心、後續維修有原廠後盾的人。</p>
 <p><b>精選二手</b>：車況經過檢查，價格通常比同年份認證車更親民，保固條件和認證車不同。適合預算優先、願意自己多做一點功課的人，買之前我一樣會把車況和保固條件講清楚。</p>
 <p>兩種沒有絕對好壞，差別在你願意為「安心」多付多少。看車時我會把同預算的認證車和精選車一起攤開比給你看，你再決定。</p></section>
-<section class="card"><h2>內湖、中和雙店現車</h2>
+<section class="card"><h2>內湖、中和現車</h2>
 {stock_line}
 <p class="updated">資料更新：{updated}（車輛售出或收訂後會即時更新）</p></section>
 <section class="card"><h2>賞車地點</h2>
@@ -1204,7 +1204,7 @@ def guide_certified():
 """
     return _guide_page(
         "/guide/bmw-certified",
-        "台北依鎔德｜內湖、中和雙店 BMW 原廠認證中古車與保固｜陳廷睿",
+        "台北依鎔德｜內湖、中和 BMW 原廠認證中古車與保固｜陳廷睿",
         "陳廷睿帶你比較 BMW 原廠認證中古車與精選二手車的保固，查詢台北依鎔德內湖、中和兩店的現車與價格，並用 LINE 預約賞車。" if cars else "BMW 原廠認證與精選二手車差別及保固說明。" + empty,
         "BMW 原廠認證中古車與精選二手車",
         "比較認證與精選的保固，再看內湖、中和兩店的現車與價格。" if cars else empty,
@@ -1251,7 +1251,7 @@ def _guide_series(series, intro, extra_title, extra_html, model=None):
 """
     return _guide_page(
         f"/guide/{series.lower()}",
-        f"BMW {series} 中古車價格行情｜台北依鎔德內湖、中和雙店｜陳廷睿",
+        f"BMW {series} 中古車價格行情｜台北依鎔德內湖、中和｜陳廷睿",
         meta,
         f"BMW {series} 中古車價格行情",
         lead,
@@ -1329,7 +1329,7 @@ def guide_loan():
 """
     return _guide_page(
         "/guide/loan",
-        "BMW 中古車貸款試算｜台北依鎔德內湖、中和雙店｜陳廷睿",
+        "BMW 中古車貸款試算｜台北依鎔德內湖、中和｜陳廷睿",
         "先試算月付金額，看期數和頭期款如何影響預算，再找陳廷睿比較台北依鎔德內湖、中和兩店的 BMW 中古車。",
         "BMW 中古車貸款試算",
         "先算月付、期數和頭期款，再從內湖、中和兩店挑選符合預算的車。",
