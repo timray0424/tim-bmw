@@ -11,26 +11,32 @@
                     （網域待用戶確認，確認後改此變數即可，不用改程式）
   IMPORT_TOKEN      車源快照推送密鑰（POST /api/import 用，header
                     X-Import-Token）。未設定時 import 一律拒絕。
+  TRUST_PROXY=1     限流採用 Render 入口附加的 X-Forwarded-For 最右一跳。
 安全防護比照 haopai.tw 公開站：限流、擋惡意/訓練爬蟲、安全標頭、HSTS。
-車源：啟動時載入同目錄 cars.json 種子快照，之後由 push_cars.py
+車源：啟動時載入data/cars-merged.json 雙分店種子，之後由 push_cars_test.py
 推送式更新（POST /api/import），首頁與 /guide/* 指南頁讀同一份快照。
-已預訂判定：官網有車但內部可售清單（internal-vins.json 種子，
+已預訂判定：官網有車但內部可售清單（種子已套用，
 POST /api/import-internal-vins 更新）沒有者，視為已預訂（官網手動
 更新較慢），status_name 強制「已預訂」、原狀態留 status_bps。
 """
 import base64
+import copy
 import hmac
 import html
 import json
 import math
 import os
 import re
+import tempfile
 import threading
 import time
+from collections import OrderedDict, deque
+from datetime import date, datetime, timedelta, timezone
+from ipaddress import ip_address
 from pathlib import Path
 from urllib.parse import quote
 
-from flask import Flask, Response, jsonify, request
+from flask import Flask, Response, jsonify, redirect, request
 
 PUBLIC_LAUNCH = os.environ.get("PUBLIC_LAUNCH", "") == "1"
 PREVIEW_PASSWORD = os.environ.get("PREVIEW_PASSWORD", "")
@@ -51,80 +57,212 @@ app = Flask(__name__)
 # 車源快照推送約數百 KB，放寬到 5MB 仍保留上限擋超大請求
 app.config["MAX_CONTENT_LENGTH"] = 5 * 1024 * 1024
 
-# --- 車源快照（種子檔 + 推送更新，記憶體保存；重啟回到種子檔）---
-_SNAPSHOT_PATH = Path(__file__).with_name("cars.json")
+# --- 車源快照（首次用種子檔，後續用最近成功寫入的更新）---
+_DATA = _INDEX.parent / "data"
+_BRANCHES = ("台北依鎔德 內湖", "台北依鎔德 中和")
+_SNAPSHOT_PATH = _DATA / "cars-merged.json"
+_RUNTIME_SNAPSHOT_PATH = Path(__file__).with_name("cars-merged-runtime.json")
 _snapshot_lock = threading.Lock()
+
+_CAR_TEXT = (
+    "address", "branch", "color_category_name", "color_name", "county", "district",
+    "kit_name", "model_engine", "model_name", "model_type", "no", "series_name",
+    "show_name", "source_no", "status_name", "store", "transmission",
+)
+_CAR_NUMBERS = (
+    "authtype", "displacement", "fac_month", "fac_year", "lic_month",
+    "lic_year", "mileage", "status",
+)
+_PHOTO_FIELDS = ("filename", "url", "path")
+_POWER_FIELDS = (
+    "engine", "hp", "power_hp", "torque", "accel", "zero100",
+    "consumption", "range", "transmission",
+)
+_DIMENSION_FIELDS = ("length", "width", "height", "wheelbase", "trunk", "luggage", "weight")
+_SPEC_GROUPS = (("power", _POWER_FIELDS), ("dimensions", _DIMENSION_FIELDS))
+_SPEC_LISTS = ("equipment", "features")
+_PREVIEW_FIELDS = ("vin", "model", "info", "price", "branch", "status")
+
+
+def _select_fields(data, fields):
+    return {key: data[key] for key in fields if key in data}
+
+
+def _valid_number(value, scale=1):
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        return False
+    try:
+        number = float(value)
+    except (ValueError, OverflowError):
+        return False
+    return number >= 0 and math.isfinite(number * scale)
+
+
+def _valid_spec_fields(spec, fields):
+    return isinstance(spec, dict) and all(
+        value is None or isinstance(value, str) or _valid_number(value)
+        for value in _select_fields(spec, fields).values()
+    )
+
+
+def _valid_spec(spec):
+    return (
+        _valid_spec_fields(spec, _POWER_FIELDS + _DIMENSION_FIELDS)
+        and all(spec.get(key) is None or _valid_spec_fields(spec[key], fields)
+                for key, fields in _SPEC_GROUPS)
+        and all(spec.get(key) is None or (
+                    isinstance(spec[key], list) and all(isinstance(v, str) for v in spec[key]))
+                for key in _SPEC_LISTS)
+    )
+
+
+def _valid_photo(photo):
+    return isinstance(photo, str) or (
+        isinstance(photo, dict) and all(
+            value is None or isinstance(value, str)
+            for value in _select_fields(photo, _PHOTO_FIELDS).values()
+        )
+    )
 
 
 def _valid_snapshot(data):
-    """驗證快照結構：dict、cars 非空 list、每台有 id/price/series_name。"""
-    if not isinstance(data, dict):
+    """驗證車源必填欄位、可選欄位與前端使用的巢狀結構。"""
+    if not isinstance(data, dict) or not isinstance(data.get("fetched_at", ""), str):
         return False
     cars = data.get("cars")
     if not isinstance(cars, list) or not cars:
         return False
+    ids = set()
     for c in cars:
-        if not isinstance(c, dict):
+        if not isinstance(c, dict) or c.get("branch") not in _BRANCHES:
             return False
-        if c.get("id") is None or c.get("price") is None \
-                or not c.get("series_name"):
+        car_id = c.get("id")
+        if isinstance(car_id, int) and not isinstance(car_id, bool):
+            numeric_id = car_id
+        elif isinstance(car_id, str) and re.fullmatch(r"[0-9]{1,16}", car_id):
+            numeric_id = int(car_id)
+        else:
+            return False
+        if not 0 <= numeric_id <= 2**53 - 1 or numeric_id in ids:
+            return False
+        ids.add(numeric_id)
+        series = c.get("series_name")
+        if (not isinstance(series, str) or not series.strip()
+                or not _valid_number(c.get("price"), 10000)):
+            return False
+        if any(c.get(key) is not None and not isinstance(c[key], str)
+               for key in (*_CAR_TEXT, "status_bps")):
+            return False
+        if any(c.get(key) is not None and not _valid_number(c[key])
+               for key in (*_CAR_NUMBERS, "status_bps_code")):
+            return False
+        if c.get("photo") is not None and not _valid_photo(c["photo"]):
+            return False
+        photos = c.get("photos")
+        if photos is not None and (not isinstance(photos, list) or not all(map(_valid_photo, photos))):
+            return False
+        if c.get("spec") is not None and not _valid_spec(c["spec"]):
             return False
     return True
 
 
-def _load_seed_snapshot():
-    try:
-        data = json.loads(_SNAPSHOT_PATH.read_text(encoding="utf-8"))
-        if _valid_snapshot(data):
-            data["total"] = len(data["cars"])
+def _load_persisted(runtime, seed, validate, default):
+    for path in (runtime, seed):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError, RecursionError):
+            continue
+        if validate(data):
             return data
-    except Exception:
-        pass
-    return {"fetched_at": "", "dealer": "台北鎔德", "total": 0, "cars": []}
+    return default
 
 
-_snapshot = _load_seed_snapshot()
+def _write_json_atomic(path, data):
+    temp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
+                                         prefix=f".{path.name}.", delete=False) as temp:
+            temp_path = Path(temp.name)
+            json.dump(data, temp, ensure_ascii=False, allow_nan=False)
+            temp.flush()
+            os.fsync(temp.fileno())
+        os.replace(temp_path, path)
+        temp_path = None
+    finally:
+        if temp_path is not None:
+            temp_path.unlink(missing_ok=True)
+
+
+def _strip_equipment(cars):
+    """剝除 BPS equipment 欄位（規配表 PDF 相對路徑，前端未使用；
+    嵌進頁面會被 Googlebot 抽出套本站網域抓取造成 404）。"""
+    for c in cars:
+        if isinstance(c, dict):
+            c.pop("equipment", None)
+            if (c.get("model_engine") or "").strip() == "純電":
+                c["displacement"] = 0
+    return cars
+
+
+_snapshot = _load_persisted(
+    _RUNTIME_SNAPSHOT_PATH, _SNAPSHOT_PATH, _valid_snapshot, {"cars": []}
+)
+_strip_equipment(_snapshot.get("cars", []))
 
 # --- 已預訂判定：官網有車、內部可售清單沒有 → 已預訂 ---
-# 內部清單（車身碼後 7 碼）種子檔 + POST /api/import-internal-vins 更新；
-# 清單不存在或空則不套用，避免誤殺。原狀態保留於 status_bps 供還原。
-_INTERNAL_VINS_PATH = Path(__file__).with_name("internal-vins.json")
+# 種子已由雙分店同步程式判定。不可再套只有內湖的舊 vins 或單店 runtime。
+_RUNTIME_INTERNAL_VINS_PATH = _INDEX.with_name("internal-vins-merged-runtime.json")
 
 
 def _valid_internal_vins(data):
-    """驗證內部清單：dict、vins 為非空字串 list（空清單拒絕，防誤殺）。"""
-    if not isinstance(data, dict):
+    if not isinstance(data, dict) or not isinstance(data.get("updated_at", ""), str):
         return False
-    vins = data.get("vins")
-    return (isinstance(vins, list) and bool(vins)
-            and all(isinstance(v, str) and v.strip() for v in vins))
+    groups = data.get("by_branch")
+    if not isinstance(groups, dict) or set(groups) != set(_BRANCHES):
+        return False
+    all_vins = set()
+    for vins in groups.values():
+        if not isinstance(vins, list) or not vins:
+            return False
+        for vin in vins:
+            if not isinstance(vin, str) or not vin.strip() or vin.strip() in all_vins:
+                return False
+            all_vins.add(vin.strip())
+    flat = data.get("vins")
+    return (isinstance(flat, list) and all(isinstance(v, str) for v in flat)
+            and {v.strip() for v in flat} == all_vins)
 
 
-def _load_seed_internal_vins():
+def _normalize_internal_vins(data):
+    return {"updated_at": data.get("updated_at", ""),
+            "vins": {v.strip() for v in data["vins"]},
+            "by_branch": {k: {v.strip() for v in values}
+                          for k, values in data["by_branch"].items()}}
+
+
+def _load_internal_vins():
     try:
-        data = json.loads(_INTERNAL_VINS_PATH.read_text(encoding="utf-8"))
+        data = json.loads(_RUNTIME_INTERNAL_VINS_PATH.read_text(encoding="utf-8"))
         if _valid_internal_vins(data):
-            return {"updated_at": data.get("updated_at", ""),
-                    "vins": {v.strip() for v in data["vins"]}}
-    except Exception:
+            return _normalize_internal_vins(data)
+    except (OSError, ValueError, RecursionError):
         pass
-    return {"updated_at": "", "vins": set()}
+    return {"updated_at": "", "vins": set(), "by_branch": {}}
 
 
-_internal_vins = _load_seed_internal_vins()
+_internal_vins = _load_internal_vins()
 
 
-def _apply_reserved_rule(cars):
+def _apply_reserved_rule(cars, by_branch):
     """官網有、內部可售沒有 → 已預訂；回到清單內則還原 BPS 原狀態。
 
-    回傳被強制改狀態的台數。呼叫端須持有 _snapshot_lock（啟動時除外）。
+    回傳被強制改狀態的台數。只修改尚未發布的快照。
     """
-    vins = _internal_vins.get("vins") or set()
-    if not vins:
+    if not by_branch:
         return 0
     forced = 0
     for c in cars:
-        if str(c.get("no") or "") not in vins:
+        if str(c.get("no") or "") not in by_branch[c["branch"]]:
             if "status_bps" not in c:
                 c["status_bps"] = c.get("status_name")
                 c["status_bps_code"] = c.get("status")
@@ -138,46 +276,43 @@ def _apply_reserved_rule(cars):
     return forced
 
 
-_apply_reserved_rule(_snapshot.get("cars", []))
+_apply_reserved_rule(_snapshot["cars"], _internal_vins["by_branch"])
 
 # --- 入庫整備中・搶先看（種子檔 + 推送更新；官網上架自動移出）---
-_PREVIEW_PATH = Path(__file__).with_name("preview.json")
+_PREVIEW_PATH = _DATA / "preview-merged.json"
+_RUNTIME_PREVIEW_PATH = Path(__file__).with_name("preview-merged-runtime.json")
 
 
 def _valid_preview(data):
     """驗證 preview 結構：dict、preview 為 list、每台有 vin/model。"""
-    if not isinstance(data, dict):
+    if not isinstance(data, dict) or not isinstance(data.get("updated_at", ""), str):
         return False
     items = data.get("preview")
     if not isinstance(items, list):
         return False
     for c in items:
-        if not isinstance(c, dict) or not c.get("vin") or not c.get("model"):
+        if not isinstance(c, dict) or any(
+            not isinstance(c.get(key), str) or not c[key].strip() for key in ("vin", "model")
+        ):
+            return False
+        if c.get("branch") not in _BRANCHES or c.get("status") not in ("可售", "整備中"):
+            return False
+        if c.get("info") is not None and not isinstance(c["info"], str):
+            return False
+        price = c.get("price")
+        if price is not None and not isinstance(price, str) and not _valid_number(price):
             return False
     return True
 
 
-def _load_seed_preview():
-    try:
-        data = json.loads(_PREVIEW_PATH.read_text(encoding="utf-8"))
-        if _valid_preview(data):
-            return data
-    except Exception:
-        pass
-    return {"updated_at": "", "preview": []}
+_preview = _load_persisted(_RUNTIME_PREVIEW_PATH, _PREVIEW_PATH, _valid_preview, {"preview": []})
 
 
-_preview = _load_seed_preview()
-
-
-def _get_preview():
+def _preview_items(data, snapshot):
     """回傳搶先看清單，自動過濾已出現在車源快照（官網上架）的車。"""
-    with _snapshot_lock:
-        listed = {str(c.get("no") or "") for c in _snapshot.get("cars", [])}
-        items = [c for c in _preview.get("preview", [])
-                 if str(c.get("vin") or "") not in listed]
-        return {"updated_at": _preview.get("updated_at", ""),
-                "total": len(items), "preview": items}
+    listed = {c.get("no") for c in snapshot["cars"]}
+    return [c for c in _dedupe_preview(data["preview"])
+            if c["vin"] not in listed]
 
 
 def _get_snapshot():
@@ -191,17 +326,23 @@ _BAD_BOTS = re.compile(
     r"google-extended|meta-externalagent|dataforseo|blexbot",
     re.I,
 )
-_rate = {}  # ip -> [timestamps]
+_RATE_WINDOW = 60
+_RATE_LIMIT = 300
+_RATE_MAX_IPS = 20000
+_rate = OrderedDict()  # ip -> deque[timestamps]，依最後一次計入的時間排序
 _rate_lock = threading.Lock()
 
 
 def _client_ip():
-    return (
-        request.headers.get("CF-Connecting-IP")
-        or request.headers.get("X-Forwarded-For", request.remote_addr or "?")
-        .split(",")[0]
-        .strip()
-    )
+    if os.environ.get("TRUST_PROXY") == "1":
+        # Render 入口附加一跳，從右側只取該跳。
+        forwarded = request.headers.get("X-Forwarded-For", "").rpartition(",")[2].strip()
+        if "%" not in forwarded:
+            try:
+                return str(ip_address(forwarded))
+            except ValueError:
+                pass
+    return request.remote_addr or "?"
 
 
 @app.before_request
@@ -225,20 +366,26 @@ def _guard():
     if not is_import and _BAD_BOTS.search(ua):
         return jsonify({"error": "forbidden"}), 403
     # 限流：一般頁面 300/分（正常使用者遠低於此）
-    now = time.time()
     ip = _client_ip()
     with _rate_lock:
-        hits = [t for t in _rate.get(ip, []) if now - t < 60]
-        if len(hits) >= 300:
+        now = time.monotonic()
+        cutoff = now - _RATE_WINDOW
+        while _rate and next(iter(_rate.values()))[-1] <= cutoff:
+            _rate.popitem(last=False)
+        hits = _rate.get(ip)
+        if hits is None:
+            if len(_rate) >= _RATE_MAX_IPS:
+                _rate.popitem(last=False)
+            hits = _rate[ip] = deque()
+        while hits and hits[0] <= cutoff:
+            hits.popleft()
+        if len(hits) >= _RATE_LIMIT:
             resp = jsonify({"error": "rate limited"})
             resp.status_code = 429
-            resp.headers["Retry-After"] = "60"
+            resp.headers["Retry-After"] = str(_RATE_WINDOW)
             return resp
         hits.append(now)
-        _rate[ip] = hits
-        if len(_rate) > 20000:  # 防記憶體膨脹：清掉過期 IP
-            for k in [k for k, v in _rate.items() if not v or now - v[-1] > 60]:
-                del _rate[k]
+        _rate.move_to_end(ip)
     return None
 
 
@@ -273,9 +420,70 @@ def _headers(resp):
     return resp
 
 
+def _home_fallbacks(page, snapshot, preview):
+    """匯入後即使 API 暫時失效，也只會顯示本次快照的公開欄位。"""
+    cars = [_public_car(c) for c in snapshot["cars"]]
+    payload = {"fetched_at": snapshot.get("fetched_at", ""), "total": len(cars), "cars": cars}
+    items = [_select_fields(p, _PREVIEW_FIELDS) for p in _preview_items(preview, snapshot)]
+    for marker, data in (("let DATA=", payload), ("const PREVIEW_FALLBACK=", items)):
+        # index.html 每份備援獨佔一行；避免原始字串提前關閉 script。
+        encoded = json.dumps(data, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
+        page = re.sub("^" + re.escape(marker) + r".*;$", lambda _: marker + encoded + ";",
+                      page, count=1, flags=re.M)
+    return page
+
+
+def _home_html():
+    """首頁靜態數字由目前快照程式產生注入（給不跑 JS 的搜尋/AI 爬蟲看）；
+    index.html 佔位為中性文案，快照異常時退回中性文案，不露過期數字、不 500。"""
+    try:
+        with _snapshot_lock:
+            snap, preview = _snapshot, _preview
+        cars = snap["cars"]
+        stamp = _parse_stamp(snap.get("fetched_at"))
+        if not isinstance(cars, list) or stamp is None:
+            return _HTML
+        fetched = stamp[2].isoformat()
+        by_series = {}
+        for c in cars:
+            by_series.setdefault(str(c.get("series_name") or ""), []).append(c)
+
+        def _meta(m):
+            cs = by_series.get(m.group(1), [])
+            prices = [price for c in cs
+                      if (price := _safe_float(c.get("price"))) is not None]
+            if cs and prices:
+                text = f"{len(cs)} 台現車・{_fmt_num(min(prices))} 萬起"
+            elif cs:
+                text = f"{len(cs)} 台現車"
+            else:
+                text = "目前暫無現車"
+            return m.group(0).replace(
+                '<span class="meta">看現車</span>',
+                f'<span class="meta">{text}</span>', 1)
+
+        out = _HTML.replace('<span id="catTotal">多</span>',
+                            f'<span id="catTotal">{len(cars)}</span>', 1)
+        out = out.replace('<b id="statTotal">—</b>', f'<b id="statTotal">{len(cars)}</b>', 1)
+        out = out.replace('>看全部現車</button>', f'>看全部 {len(cars)} 台</button>', 1)
+        for branch in ("", *_BRANCHES):
+            count = sum(not branch or car["branch"] == branch for car in cars)
+            label = branch or "全部"
+            out = out.replace(f'<option value="{branch}">{label}</option>',
+                              f'<option value="{branch}">{label}（{count} 台）</option>', 1)
+        for key in ("upd", "updNew"):
+            out = out.replace(f'<span id="{key}">每日更新</span>',
+                              f'<span id="{key}">{fetched}</span>', 1)
+        out = re.sub(r'data-series="([^"]+)"[^>]*>.*?<span class="meta">看現車</span>',
+                     _meta, out, flags=re.S)
+        return _home_fallbacks(out, snap, preview)
+    except Exception:
+        return _HTML
+
+
 @app.route("/")
 def index():
-    resp = Response(_HTML, mimetype="text/html")
+    resp = Response(_home_html(), mimetype="text/html")
     # 頁面含車源價格，短快取讓 Cloudflare 擋流量、更新也不會太舊
     resp.headers["Cache-Control"] = (
         "public, max-age=300" if PUBLIC_LAUNCH else "private, no-store"
@@ -284,66 +492,123 @@ def index():
 
 
 # --- 車源快照 API（推送式同步）---
+_ASSETS_DIR = Path(__file__).with_name("assets")
 
-# --- 測試站設計三版（test-ui 分支專用，正式站 main 無此段）---
-_DESIGN_DIR = Path(__file__).with_name("designs")
-_DESIGNS = {"a": "a-dark.html", "b": "b-editorial.html", "c": "c-search.html", "apple": "a-full.html", "apple-full": "a-full.html", "a-plus": "a-plus.html"}
-
-_ASSET_FALLBACK = {
-    "/design-assets/hero.jpg": "https://bps.bmw.com.tw/uploads/bps/2026-12-23/1798003617_XbPCnU.png",
-    "/design-assets/car-16391.png": "https://bps.bmw.com.tw/uploads/bps/2026-12-23/1798003441_4zsyLc.png",
-    "/design-assets/car-16392.png": "https://bps.bmw.com.tw/uploads/bps/2026-12-23/1798003542_QtWe3n.png",
-    "/design-assets/car-16393.png": "https://bps.bmw.com.tw/uploads/bps/2026-12-23/1798003617_XbPCnU.png",
-    "/design-assets/car-16394.png": "https://bps.bmw.com.tw/uploads/bps/2026-12-23/1798003758_ryuUBD.png",
-}
-
-@app.route("/<ver>")
-def design_page(ver):
-    name = _DESIGNS.get(ver)
-    if not name:
-        return Response("not found", status=404)
-    # 檔案可能在 designs/ 或根目錄（GitHub 網頁上傳常落在根目錄），兩處都找
-    p = _DESIGN_DIR / name
-    if not p.is_file():
-        p = Path(__file__).with_name(name)
-    if not p.is_file():
-        return Response("not found", status=404)
-    html_text = p.read_text(encoding="utf-8")
-    if "noindex" not in html_text:
-        html_text = html_text.replace("<head>", '<head><meta name="robots" content="noindex, nofollow">', 1)
-    for local, remote in _ASSET_FALLBACK.items():
-        html_text = html_text.replace(local, remote)
-    resp = Response(html_text, mimetype="text/html")
-    resp.headers["Cache-Control"] = "private, no-store"
-    return resp
-
-@app.route("/original")
-def original_page():
-    _orig = Path(__file__).with_name("original.html")
-    if not _orig.is_file():
-        return Response("not found", status=404)
-    html_text = _orig.read_text(encoding="utf-8")
-    if "noindex" not in html_text:
-        html_text = html_text.replace("<head>", '<head><meta name="robots" content="noindex, nofollow">', 1)
-    resp = Response(html_text, mimetype="text/html")
-    resp.headers["Cache-Control"] = "private, no-store"
-    return resp
-
-@app.route("/design-assets/<path:fname>")
-def design_asset(fname):
+@app.route("/assets/<path:fname>")
+def site_asset(fname):
     import mimetypes
-    p = (_DESIGN_DIR / fname).resolve()
-    if _DESIGN_DIR.resolve() not in p.parents or not p.is_file():
+    p = (_ASSETS_DIR / fname).resolve()
+    if _ASSETS_DIR.resolve() not in p.parents or not p.is_file():
         return Response("not found", status=404)
     resp = Response(p.read_bytes(), mimetype=mimetypes.guess_type(p.name)[0] or "application/octet-stream")
     resp.headers["Cache-Control"] = "public, max-age=604800, immutable"
     return resp
 
+def _public_car(car):
+    public = _select_fields(car, ("id", "price") + _CAR_TEXT + _CAR_NUMBERS)
+    if "photo" in car:
+        public["photo"] = _public_photo(car["photo"])
+    if isinstance(car.get("photos"), list):
+        public["photos"] = [_public_photo(photo) for photo in car["photos"]]
+    spec = car.get("spec")
+    if spec is not None:
+        public_spec = _select_fields(spec, _POWER_FIELDS + _DIMENSION_FIELDS + _SPEC_LISTS)
+        for key, fields in _SPEC_GROUPS:
+            if spec.get(key) is not None:
+                public_spec[key] = _select_fields(spec[key], fields)
+        public["spec"] = public_spec
+    return public
+
+
+def _public_photo(photo):
+    return _select_fields(photo, _PHOTO_FIELDS) if isinstance(photo, dict) else photo
+
+
 @app.route("/api/cars")
 def api_cars():
-    resp = jsonify(_get_snapshot())
-    resp.headers["Cache-Control"] = "public, max-age=60"
+    snapshot = _get_snapshot()
+    cars = [_public_car(c) for c in snapshot["cars"]]
+    resp = jsonify(fetched_at=snapshot.get("fetched_at", ""), total=len(cars), cars=cars)
+    resp.headers["Cache-Control"] = "no-store"
     return resp
+
+
+def _persist_import(path, data):
+    try:
+        _write_json_atomic(path, data)
+    except (ValueError, RecursionError):
+        return jsonify(error="invalid JSON data"), 400
+    except OSError:
+        app.logger.error("Could not persist %s", path.name)
+        return jsonify(error="could not persist import"), 503
+    return None
+
+
+def _import_json():
+    try:
+        return request.get_json(silent=True)
+    except RecursionError:
+        return None
+
+
+# --- 匯入冪等性：舊快照不得蓋新資料、同包重放不重寫 ---
+# 車源 fetched_at 為完整 ISO 時間；內部清單/搶先看 updated_at 只有日期，
+# 同日可能多次推送，故日期型只比到日、同日不同內容仍放行（最後一包為準）。
+_TAIPEI = timezone(timedelta(hours=8))
+
+
+def _parse_stamp(value):
+    """回傳 (kind, comparable, local_date)；空/格式錯誤回 None。"""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    text = value.strip()
+    try:
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", text):
+            day = date.fromisoformat(text)
+            return ("date", day, day)
+        moment = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        if moment.tzinfo is None:
+            moment = moment.replace(tzinfo=_TAIPEI)
+        return ("datetime", moment.astimezone(timezone.utc), moment.date())
+    except (ValueError, OverflowError):
+        return None
+
+
+def _stamp_order(incoming, current):
+    """1=較新、0=同時、-1=較舊（stale）；incoming 無效回 None，超前過多回 "future"。"""
+    inc = _parse_stamp(incoming)
+    if inc is None:
+        return None
+    now = datetime.now(_TAIPEI)
+    if inc[0] == "date":
+        if inc[1] > now.date() + timedelta(days=1):
+            return "future"
+    elif inc[1] > now + timedelta(hours=1):
+        return "future"
+    cur = _parse_stamp(current)
+    if cur is None:
+        return 1
+    if inc[0] == "date" or cur[0] == "date":
+        left, right = inc[2], cur[2]
+    else:
+        left, right = inc[1], cur[1]
+    return (left > right) - (left < right)
+
+
+def _canonical(data):
+    return json.dumps(data, ensure_ascii=False, sort_keys=True,
+                      separators=(",", ":"))
+
+
+def _dedupe_preview(items):
+    seen, out = set(), []
+    for item in items:
+        vin = item["vin"].strip()
+        if vin in seen:
+            continue
+        seen.add(vin)
+        out.append({**item, "vin": vin})
+    return out
 
 
 @app.route("/api/import", methods=["POST"])
@@ -353,20 +618,39 @@ def api_import():
     token = request.headers.get("X-Import-Token", "")
     if not hmac.compare_digest(token, IMPORT_TOKEN):
         return jsonify({"error": "forbidden"}), 403
-    data = request.get_json(silent=True)
+    data = _import_json()
     if not _valid_snapshot(data):
         # 驗證失敗保留舊資料，不讓壞快照蓋掉好車源
         return jsonify({"error": "invalid snapshot"}), 400
-    data["total"] = len(data["cars"])
-    data.setdefault("dealer", "台北鎔德")
     global _snapshot
     with _snapshot_lock:
+        order = _stamp_order(data.get("fetched_at"), _snapshot.get("fetched_at"))
+        if order is None:
+            return jsonify({"error": "invalid fetched_at"}), 400
+        if order == "future":
+            return jsonify({"error": "fetched_at in future"}), 400
+        if order < 0:
+            return jsonify({"error": "stale snapshot",
+                            "current_fetched_at": _snapshot.get("fetched_at", "")}), 409
+        candidate = copy.deepcopy(data)
+        _strip_equipment(candidate["cars"])
         # 已預訂判定：官網有、內部可售清單沒有 → 已預訂
-        forced = _apply_reserved_rule(data["cars"])
-        _snapshot = data
-    return jsonify({"ok": True, "total": data["total"],
+        forced = _apply_reserved_rule(candidate["cars"], _internal_vins["by_branch"])
+        if order == 0:
+            if _canonical(candidate) == _canonical(_snapshot):
+                return jsonify({"ok": True, "duplicate": True,
+                                "total": len(candidate["cars"]),
+                                "forced_reserved": forced,
+                                "fetched_at": candidate.get("fetched_at", "")})
+            return jsonify({"error": "conflicting snapshot",
+                            "current_fetched_at": _snapshot.get("fetched_at", "")}), 409
+        error = _persist_import(_RUNTIME_SNAPSHOT_PATH, candidate)
+        if error is not None:
+            return error
+        _snapshot = candidate
+    return jsonify({"ok": True, "total": len(candidate["cars"]),
                     "forced_reserved": forced,
-                    "fetched_at": data.get("fetched_at", "")})
+                    "fetched_at": candidate.get("fetched_at", "")})
 
 
 @app.route("/api/import-internal-vins", methods=["POST"])
@@ -376,27 +660,53 @@ def api_import_internal_vins():
     token = request.headers.get("X-Import-Token", "")
     if not hmac.compare_digest(token, IMPORT_TOKEN):
         return jsonify({"error": "forbidden"}), 403
-    data = request.get_json(silent=True)
+    data = _import_json()
     if not _valid_internal_vins(data):
         # 空清單/壞資料保留舊清單，不讓判定誤殺全部車源
         return jsonify({"error": "invalid internal vins"}), 400
-    global _internal_vins
+    vins = _normalize_internal_vins(data)
+    global _internal_vins, _snapshot
     with _snapshot_lock:
-        _internal_vins = {"updated_at": data.get("updated_at", ""),
-                          "vins": {v.strip() for v in data["vins"]}}
+        order = _stamp_order(data.get("updated_at"), _internal_vins.get("updated_at"))
+        if order is None:
+            return jsonify({"error": "invalid updated_at"}), 400
+        if order == "future":
+            return jsonify({"error": "updated_at in future"}), 400
+        if order < 0:
+            return jsonify({"error": "stale internal vins",
+                            "current_updated_at": _internal_vins.get("updated_at", "")}), 409
+        if order == 0 and vins["by_branch"] == _internal_vins["by_branch"]:
+            reserved = sum(c.get("status_name") == "已預訂"
+                           for c in _snapshot["cars"])
+            return jsonify({"ok": True, "duplicate": True,
+                            "total": len(vins["vins"]),
+                            "updated_at": vins["updated_at"],
+                            "forced_reserved": 0, "reserved_total": reserved})
         # 立即重算目前快照：新不在清單者改已預訂、回到清單者還原
-        forced = _apply_reserved_rule(_snapshot.get("cars", []))
-        reserved = sum(1 for c in _snapshot.get("cars", [])
-                       if c.get("status_name") == "已預訂")
-    return jsonify({"ok": True, "total": len(_internal_vins["vins"]),
-                    "updated_at": _internal_vins["updated_at"],
+        cars = [c.copy() for c in _snapshot["cars"]]
+        forced = _apply_reserved_rule(cars, vins["by_branch"])
+        reserved = sum(c.get("status_name") == "已預訂" for c in cars)
+        deduped = list(dict.fromkeys(v.strip() for v in data["vins"]))
+        error = _persist_import(_RUNTIME_INTERNAL_VINS_PATH,
+                                {"updated_at": data.get("updated_at", ""),
+                                 "vins": deduped, "by_branch": data["by_branch"]})
+        if error is not None:
+            return error
+        _internal_vins = vins
+        _snapshot = {**_snapshot, "cars": cars}
+    return jsonify({"ok": True, "total": len(vins["vins"]),
+                    "updated_at": vins["updated_at"],
                     "forced_reserved": forced, "reserved_total": reserved})
 
 
 @app.route("/api/preview")
 def api_preview():
-    resp = jsonify(_get_preview())
-    resp.headers["Cache-Control"] = "public, max-age=60"
+    with _snapshot_lock:
+        preview, snapshot = _preview, _snapshot
+    items = _preview_items(preview, snapshot)
+    resp = jsonify(updated_at=preview.get("updated_at", ""), total=len(items),
+                   preview=[_select_fields(c, _PREVIEW_FIELDS) for c in items])
+    resp.headers["Cache-Control"] = "no-store"
     return resp
 
 
@@ -407,13 +717,32 @@ def api_import_preview():
     token = request.headers.get("X-Import-Token", "")
     if not hmac.compare_digest(token, IMPORT_TOKEN):
         return jsonify({"error": "forbidden"}), 403
-    data = request.get_json(silent=True)
+    data = _import_json()
     if not _valid_preview(data):
         return jsonify({"error": "invalid preview"}), 400
     global _preview
     with _snapshot_lock:
-        _preview = data
-    return jsonify({"ok": True, "total": _get_preview()["total"],
+        order = _stamp_order(data.get("updated_at"), _preview.get("updated_at"))
+        if order is None:
+            return jsonify({"error": "invalid updated_at"}), 400
+        if order == "future":
+            return jsonify({"error": "updated_at in future"}), 400
+        if order < 0:
+            return jsonify({"error": "stale preview",
+                            "current_updated_at": _preview.get("updated_at", "")}), 409
+        items = _dedupe_preview(data["preview"])
+        if order == 0 and _canonical(items) == _canonical(
+                _dedupe_preview(_preview["preview"])):
+            return jsonify({"ok": True, "duplicate": True,
+                            "total": len(_preview_items(_preview, _snapshot)),
+                            "updated_at": data.get("updated_at", "")})
+        normalized = {**data, "preview": items, "total": len(items)}
+        error = _persist_import(_RUNTIME_PREVIEW_PATH, normalized)
+        if error is not None:
+            return error
+        _preview = normalized
+        total = len(_preview_items(normalized, _snapshot))
+    return jsonify({"ok": True, "total": total,
                     "updated_at": data.get("updated_at", "")})
 
 
@@ -423,7 +752,30 @@ _GA = ('<!-- Google tag (gtag.js) -->'
        "<script>window.dataLayer=window.dataLayer||[];"
        "function gtag(){dataLayer.push(arguments);}"
        "gtag('js',new Date());gtag('config','G-1C408J9WS9');</script>")
+_SITE_NAME = "台北依鎔德"
+_DEALER_ORG = {
+    "@type": "Organization", "name": _SITE_NAME,
+    "department": [{"@type": "AutoDealer", "name": name} for name in _BRANCHES],
+}
 _LINE_URL = "https://line.me/R/ti/p/%40bmw.tim"
+_BRANCH_CONTACTS = (
+    f'{_BRANCHES[0]}・台北市內湖區行善路 48 巷 15 號・<a href="tel:+886227912558">(02) 2791-2558</a><br>'
+    f'{_BRANCHES[1]}・新北市中和區建一路 68 號・<a href="tel:+886222230098">(02) 2223-0098</a>'
+)
+_CONTACT_FOOTER = (
+    f'<b style="color:#fff">陳廷睿｜{_SITE_NAME} BMW 原廠認證中古車銷售顧問</b><br>'
+    f'{_BRANCH_CONTACTS}<br>行動電話 <a href="tel:+886975827922">0975-827-922</a>・'
+    f'<a href="{_LINE_URL}" target="_blank" rel="noopener">LINE @bmw.tim</a>'
+)
+
+
+def _line_message_url(message):
+    return _LINE_URL.replace("/ti/p/", "/oaMessage/") + "/?" + quote(message, safe="")
+
+
+def _guide_line_url(topic):
+    return _line_message_url(f"廷睿您好，我想詢問{_SITE_NAME}內湖、中和兩店的{topic}。")
+
 
 _GUIDE_CSS = """
 *{box-sizing:border-box}body{margin:0;font-family:"Noto Sans TC","PingFang TC",
@@ -466,14 +818,14 @@ th:nth-child(3),td:nth-child(3){display:none}}
 def _fmt_num(v):
     try:
         f = float(v)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return str(v)
     return str(int(f)) if f.is_integer() else str(f)
 
 
 def _car_label(c):
     s = str(c.get("series_name") or "")
-    prefix = "" if s in list("12345M") else s + " "
+    prefix = "" if s in list("123457M") else s + " "
     return f"{c.get('fac_year', '')} BMW {prefix}{c.get('model_name', '')}".strip()
 
 
@@ -487,15 +839,26 @@ def _is_reserved(c):
 
 def _series_cars(snap, series):
     return sorted(
-        [c for c in snap["cars"] if str(c.get("series_name")) == series],
-        key=lambda c: float(c.get("price") or 0),
+        [c for c in snap["cars"] if str(c.get("series_name")) == series
+         and _safe_float(c.get("price")) is not None],
+        key=lambda c: _safe_float(c.get("price")),
     )
+
+
+def _safe_float(value):
+    try:
+        number = float(value or 0)
+        return number if number >= 0 and number < float("inf") else None
+    except (TypeError, ValueError, OverflowError):
+        return None
 
 
 def _price_range(cars):
     if not cars:
         return "—"
-    prices = [float(c["price"]) for c in cars]
+    prices = [price for c in cars if (price := _safe_float(c.get("price"))) is not None]
+    if not prices:
+        return "—"
     lo, hi = _fmt_num(min(prices)), _fmt_num(max(prices))
     return lo if lo == hi else f"{lo}–{hi}"
 
@@ -503,13 +866,21 @@ def _price_range(cars):
 def _car_rows(cars):
     rows = []
     for c in cars:
+        try:
+            car_id = int(c["id"])
+            mileage = int(round(float(c.get("mileage") or 0)))
+            price = _safe_float(c.get("price"))
+            if price is None:
+                continue
+        except (TypeError, ValueError, OverflowError):
+            continue
         tag = ('<span class="tag reserved">已收訂</span>' if _is_reserved(c)
                else f'<span class="tag">{_auth_label(c)}</span>')
         rows.append(
-            f'<tr><td><a href="/car/{int(c["id"])}">'
-            f'{html.escape(_car_label(c))}</a></td>'
-            f'<td class="price">{html.escape(_fmt_num(c["price"]))} 萬</td>'
-            f'<td>{int(round(float(c.get("mileage") or 0))):,} km</td>'
+            f'<tr><td><a href="/car/{car_id}">'
+            f'{html.escape(_car_label(c))}</a><br><small>{html.escape(c["branch"])}</small></td>'
+            f'<td class="price">{_fmt_num(price)} 萬</td>'
+            f'<td>{mileage:,} km</td>'
             f'<td>{tag}</td></tr>'
         )
     return "".join(rows) or '<tr><td colspan="4">目前暫無現車，歡迎預約找車。</td></tr>'
@@ -529,6 +900,8 @@ def _guide_page(path, title, meta, h1, lead, body_html, faq=None):
                           for q, a in faq],
                   }, ensure_ascii=False)
                   + "</script>")
+    noindex = "" if PUBLIC_LAUNCH else \
+        '<meta name="robots" content="noindex, nofollow">'
     article_ld = ('<script type="application/ld+json">'
                   + json.dumps({
                       "@context": "https://schema.org",
@@ -538,20 +911,19 @@ def _guide_page(path, title, meta, h1, lead, body_html, faq=None):
                       "inLanguage": "zh-Hant-TW",
                       "author": {"@type": "Person", "name": "陳廷睿",
                                  "jobTitle": "BMW 原廠認證中古車銷售顧問",
-                                 "worksFor": {"@type": "Organization",
-                                              "name": "台北依鎔德"}},
+                                 "worksFor": _DEALER_ORG},
+                      "isPartOf": {"@type": "WebSite", "name": _SITE_NAME},
                       "publisher": {"@type": "Person", "name": "陳廷睿"},
                       "mainEntityOfPage": canonical,
                   }, ensure_ascii=False)
                   + "</script>")
-    noindex = "" if PUBLIC_LAUNCH else \
-        '<meta name="robots" content="noindex, nofollow">'
     doc = f"""<!DOCTYPE html><html lang="zh-Hant"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{html.escape(title)}</title>
 <meta name="description" content="{html.escape(meta)}">{noindex}
 <link rel="canonical" href="{canonical}">
 <link rel="icon" type="image/png" href="/favicon.png">
+<meta property="og:site_name" content="{_SITE_NAME}">
 <meta property="og:type" content="article">
 <meta property="og:title" content="{html.escape(title)}">
 <meta property="og:description" content="{html.escape(meta)}">
@@ -559,11 +931,10 @@ def _guide_page(path, title, meta, h1, lead, body_html, faq=None):
 <meta property="og:image" content="{SITE_URL}/og.png">
 <meta name="twitter:card" content="summary_large_image">
 {_GA}<style>{_GUIDE_CSS}</style>{article_ld}{faq_ld}</head><body>
-<header><div class="wrap"><div class="kicker">買車指南・TIM-BMW.COM</div>
+<header><div class="wrap"><div class="kicker">{_SITE_NAME}｜內湖・中和雙店買車指南</div>
 <h1>{html.escape(h1)}</h1><p>{html.escape(lead)}</p></div></header>
 <main><div class="wrap">{body_html}</div></main>
-<footer><div class="wrap"><b style="color:#fff">陳廷睿｜台北鎔德 原廠認證中古車銷售顧問</b><br>
-114 台北市內湖區行善路 48 巷 15 號（內湖中古車展示中心）・行動電話 0975-827-922<br>
+<footer><div class="wrap">{_CONTACT_FOOTER}<br>
 買車指南：<a href="/guide/bmw-certified">原廠認證中古車</a>・<a href="/guide/x3">X3 行情</a>・<a href="/guide/x5">X5 行情</a>・<a href="/guide/320i">320i 行情</a>・<a href="/guide/520i">520i 行情</a>・<a href="/guide/x1">X1 行情</a>・<a href="/guide/i4">i4 行情</a>・<a href="/guide/loan">貸款試算</a>・<a href="/">看全部現車</a><br>
 車源資料來源：BMW BPS 原廠認證中古車官方網站，僅供參考，實際以實車與正式合約為準。本站為銷售顧問個人頁面，非 BMW 官方網站。<br>
 © 2026 陳廷睿 tim-bmw.com・本站文字與排版未經同意請勿轉載複製。</div></footer>
@@ -584,16 +955,18 @@ def _cta(buttons):
 
 
 # --- 車輛詳情頁 ---
-_WARRANTY_PATH = Path(__file__).with_name("warranty.json")
-_warranty_cache = None
-def _load_warranty():
-    global _warranty_cache
-    if _warranty_cache is None:
-        try:
-            _warranty_cache = json.loads(_WARRANTY_PATH.read_text(encoding="utf-8"))
-        except Exception:
-            _warranty_cache = {}
-    return _warranty_cache
+def _embedded_map(name):
+    """詳情頁與首頁共用同一批經核對的內嵌資料。"""
+    try:
+        raw = _HTML.split(f"window.{name}=", 1)[1]
+        value, _ = json.JSONDecoder().raw_decode(raw)
+    except (IndexError, ValueError, RecursionError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+_WARRANTY = _embedded_map("WARRANTY")
+_SPECS = _embedded_map("SPECS")
 
 _CAR_CSS = """
 header h1,.car-specs td{overflow-wrap:anywhere}
@@ -653,13 +1026,14 @@ def car_detail(car_id):
     if c is None:
         return Response(f"""<!DOCTYPE html><html lang="zh-Hant"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">{noindex}
-<title>找不到這台車｜台北鎔德 BMW</title><style>{_GUIDE_CSS}</style></head><body>
-<header><div class="wrap"><div class="kicker">台北鎔德 BMW</div><h1>找不到這台車</h1></div></header>
-<main><div class="wrap"><section class="card"><p>這台車可能已下架，歡迎回首頁查看目前車源。</p>
+<title>找不到這台車｜台北依鎔德內湖、中和雙店</title><style>{_GUIDE_CSS}</style></head><body>
+<header><div class="wrap"><div class="kicker">台北依鎔德｜內湖・中和雙店</div><h1>找不到這台車</h1></div></header>
+<main><div class="wrap"><section class="card"><p>這台車可能已下架，歡迎回首頁查看內湖、中和兩店的現車。</p>
 <a class="btn" href="/">回首頁</a></section></div></main></body></html>""",
                         status=404, mimetype="text/html", headers={"Cache-Control": "no-store"})
 
     label = _car_label(c)
+    branch = c["branch"]
     year = c.get("fac_year") or ""
     price = _car_number(c["price"])
     price_text = f"{_fmt_num(price)}萬" if price is not None else "價格請洽詢"
@@ -674,8 +1048,8 @@ def car_detail(car_id):
         status, status_class = "銷售", ""
 
     canonical = f"{SITE_URL}/car/{car_id}"
-    title = f"{label} {price_text}｜台北鎔德 BMW 原廠認證中古車 陳廷睿"
-    description = f"{label}｜年份 {year or '未提供'}，{mileage_text}，{price_text}。台北鎔德陳廷睿。"
+    title = f"{label} {price_text}｜{branch} BMW 原廠認證中古車 陳廷睿"
+    description = f"{label}｜年份 {year or '未提供'}，{mileage_text}，{price_text}。所在分店為「{branch}」。內湖、中和兩店的車都可找陳廷睿預約賞車。"
 
     paths = c.get("photos")
     if not isinstance(paths, list):
@@ -697,9 +1071,10 @@ def car_detail(car_id):
 
     displacement = c.get("displacement")
     specs = [
+        ("賞車據點", branch + "・" + "".join(c.get(k) or "" for k in ("county", "district", "address"))),
         ("出廠年月", _car_year_month(year, c.get("fac_month"))),
         ("首次領牌年月", _car_year_month(c.get("lic_year"), c.get("lic_month"))),
-        ("排氣量", f"{displacement} cc" if displacement not in (None, "") else "—"),
+        ("排氣量", f"{displacement} cc" if displacement else "—"),
         ("變速箱", c.get("transmission")),
         ("引擎", c.get("model_engine")),
         ("車色", c.get("color_name")),
@@ -707,14 +1082,27 @@ def car_detail(car_id):
         ("認證別", _auth_label(c)),
         ("車輛編號", c.get("no")),
     ]
-    _w = _load_warranty().get(str(c.get("no") or ""))
-    if _w:
-        specs.append(("原廠保固（新車三年保固）", "到 " + str(_w).replace("-", ".")))
+    vin = str(c.get("no") or "")
+    equipment = (c.get("spec") or _SPECS.get(vin, {})).get("equipment")
+    if equipment:
+        specs.append(("配備重點", "、".join(equipment)))
+    _w = _WARRANTY.get(vin)
+    try:
+        _w_date = date.fromisoformat(_w) if isinstance(_w, str) and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", _w) else None
+    except ValueError:
+        _w_date = None
+    if _w_date is not None and _w_date >= datetime.now(_TAIPEI).date():
+        specs.append(("原廠保固（新車三年保固）", "到 " + _w_date.isoformat().replace("-", ".")))
+    elif c.get("authtype") == 2:
+        specs.append(("原廠保固", "一年無限里程保固（新領牌日起算）"))
+    else:
+        specs.append(("原廠保固", "三個月五千公里保固（新領牌日起算）"))
     rows = "".join(f'<tr><th scope="row">{heading}</th><td>{html.escape(str(value or "—"))}</td></tr>'
                    for heading, value in specs)
 
-    line_message = f"我想看這台 {label}（編號{car_id}）{price_text}"
-    line_url = _LINE_URL.replace("/ti/p/", "/oaMessage/") + f"/?{quote(line_message, safe='')}"
+    inquiry = ("這台已收訂，請幫我留意內湖、中和兩店有沒有同款車。" if reserved
+               else "我想確認這台車的車況，並預約賞車。")
+    line_url = _line_message_url(f"【{branch}】{label}（編號{car_id}）{price_text}\n廷睿您好，{inquiry}")
     actions = _cta([("LINE 問同款" if reserved else "LINE 預約賞車", line_url, "line"),
                     ("回首頁", "/", "ghost")])
 
@@ -723,7 +1111,8 @@ def car_detail(car_id):
         "url": canonical,
         "priceCurrency": "TWD",
         "availability": f"https://schema.org/{'SoldOut' if reserved else 'InStock'}",
-        "seller": {"@type": "Person", "name": "陳廷睿"},
+        "seller": {"@type": "Person", "name": "陳廷睿", "worksFor": _DEALER_ORG},
+        "availableAtOrFrom": {"@type": "AutoDealer", "name": branch},
     }
     if price is not None:
         offer["price"] = round(price * 10000, 2)
@@ -748,19 +1137,19 @@ def car_detail(car_id):
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{html.escape(title)}</title><meta name="description" content="{html.escape(description)}">{noindex}
 <link rel="canonical" href="{html.escape(canonical)}"><link rel="icon" type="image/png" href="/favicon.png">
+<meta property="og:site_name" content="{_SITE_NAME}">
 <meta property="og:type" content="website"><meta property="og:title" content="{html.escape(title)}">
 <meta property="og:description" content="{html.escape(description)}">
 <meta property="og:url" content="{html.escape(canonical)}">{image_meta}
 <meta name="twitter:card" content="{twitter_card}">
 {_GA}<style>{_GUIDE_CSS}{_CAR_CSS}</style><script type="application/ld+json">{vehicle_ld}</script></head><body>
-<header><div class="wrap"><div class="kicker">台北鎔德 BMW・車輛詳情</div>
+<header><div class="wrap"><div class="kicker">{html.escape(branch)} BMW・車輛詳情</div>
 <h1>{html.escape(label)}</h1><p class="car-summary"><strong class="car-price">{html.escape(price_text)}</strong>
 <span>{html.escape(mileage_text)}</span><span class="tag{status_class}">{status}</span></p></div></header>
 <main><div class="wrap">{gallery}
 <section class="card"><h2>車輛規格</h2><table class="car-specs"><tbody>{rows}</tbody></table></section>
 {actions}</div></main>
-<footer><div class="wrap">陳廷睿｜台北鎔德 BMW 原廠認證中古車銷售顧問<br>
-<a href="tel:+886975827922">0975-827-922</a></div></footer>
+<footer><div class="wrap">{_CONTACT_FOOTER}</div></footer>
 {_CAR_GALLERY_JS if photos else ''}</body></html>"""
     resp = Response(doc, mimetype="text/html")
     resp.headers["Cache-Control"] = (
@@ -777,37 +1166,48 @@ def guide_certified():
     updated = html.escape(str(snap.get("fetched_at") or "")[:10])
     faq = [
         ("保固在哪裡修？",
-         "新車保固期間全台 BMW 授權服務中心都可以；認證／精選的保固先就近檢查，後續維修由鎔德安排。"),
+         "新車保固期間全台 BMW 授權服務中心都可以；認證／精選的保固先就近檢查，後續維修由台北依鎔德安排。"),
         ("可以貸款嗎？",
          "可以。先用站上的車貸試算抓月付預算，再依你的信用條件和車齡確認實際利率。"),
         ("有換購嗎？",
          "有。先估你的愛車價格，再談換購差額，估價不用錢、不用先決定買不買。"),
         ("車子可以先保留嗎？",
-         "看到喜歡的先 LINE 告訴我，我幫你確認車況和是否還在，再約賞車時間。"),
+         "請先用 LINE 傳車輛編號給我，我會確認車況、所在分店和是否已收訂，再跟你約賞車時間。"),
     ]
     faq_html = "".join(f"<h3>{html.escape(q)}</h3><p>{html.escape(a)}</p>"
                        for q, a in faq)
+    empty = "台北依鎔德內湖、中和兩店目前暫無現車，可預約找車，有符合條件的車上架就通知你。"
+    if cars:
+        rng = _price_range(cars)
+        price = f"，價格 {rng} 萬" if rng != "—" else ""
+        stock_line = (f"<p>台北依鎔德內湖、中和兩店目前共有 <b>{len(cars)} 台</b> BMW 中古車，原廠認證 {cert} 台、精選二手 {selected} 台{price}。"
+                      "1 系列到 X 系列、電動 i 系列都有，點下面按鈕就能看全部現車和每一台的照片、里程、價格。</p>")
+        stock_cta = ("看目前現車", "/#cats", "")
+    else:
+        stock_line = f"<p>{empty}</p>"
+        stock_cta = ("預約找車", "/#alert", "")
     body = f"""
 <section class="card"><h2>先分清「原廠認證」和「精選二手」</h2>
 <p>很多人第一次看 BMW 中古車，會被這兩個名詞搞混，其實差別不難懂：</p>
 <p><b>原廠認證</b>：車輛通過 BMW 原廠的檢測標準，附原廠保固（保固範圍與年限依車齡和方案而定，我會逐台跟你說明、寫進合約）。適合想買得安心、後續維修有原廠後盾的人。</p>
 <p><b>精選二手</b>：車況經過檢查，價格通常比同年份認證車更親民，保固條件和認證車不同。適合預算優先、願意自己多做一點功課的人，買之前我一樣會把車況和保固條件講清楚。</p>
 <p>兩種沒有絕對好壞，差別在你願意為「安心」多付多少。看車時我會把同預算的認證車和精選車一起攤開比給你看，你再決定。</p></section>
-<section class="card"><h2>目前鎔德現車</h2>
-<p>目前台北鎔德共有 <b>{len(cars)} 台</b> BMW 中古車，原廠認證 {cert} 台、精選二手 {selected} 台，價格 {_price_range(cars)} 萬。1 系列到 X 系列、電動 i 系列都有，點下面按鈕就能看全部現車和每一台的照片、里程、價格。</p>
+<section class="card"><h2>內湖、中和雙店現車</h2>
+{stock_line}
 <p class="updated">資料更新：{updated}（車輛售出或收訂後會即時更新）</p></section>
 <section class="card"><h2>賞車地點</h2>
-<p>台北市內湖區行善路 48 巷 15 號（鎔德）。建議先用 LINE 跟我約時間，我先把你想看的車準備好、確認還在不在，免得白跑一趟。</p>
-<p>我是陳廷睿，台北鎔德 BMW 原廠認證中古車銷售顧問，2021 年 12 月入職至今。買車前有任何問題，先 LINE 問我，不用急著決定。</p></section>
-{_cta([("看目前現車", "/#cats", ""), ("LINE 問廷睿", _LINE_URL, "line")])}
+<p>2027 年 1 月 1 日公司合併後，台北依鎔德的內湖、中和兩店共享車源。每台車都標明所在分店，方便你安排賞車行程。</p>
+<p>{_BRANCH_CONTACTS}</p>
+<p>我是陳廷睿，2021 年 12 月起在內湖擔任 BMW 原廠認證中古車銷售顧問。兩店的車都能找我預約。出發前先 LINE 給我，我會確認車況、賞車地點和時間。</p></section>
+{_cta([stock_cta, ("LINE 問廷睿", _guide_line_url(" BMW 原廠認證中古車"), "line")])}
 <section class="card faq"><h2>常見問題</h2>{faq_html}</section>
 """
     return _guide_page(
         "/guide/bmw-certified",
-        "台北 BMW 原廠認證中古車｜鎔德現車、保固與價格說明 — 陳廷睿",
-        "台北內湖鎔德 BMW 原廠認證中古車銷售顧問陳廷睿，說明原廠認證與精選二手車的差別、保固怎麼算、目前現車幾台多少錢起，賞車在內湖行善路，先 LINE 約時間。",
-        "台北 BMW 原廠認證中古車",
-        "認證與精選差在哪、保固怎麼算、目前現車多少錢，一次講清楚。",
+        "台北依鎔德｜內湖、中和雙店 BMW 原廠認證中古車與保固｜陳廷睿",
+        "陳廷睿帶你比較 BMW 原廠認證中古車與精選二手車的保固，查詢台北依鎔德內湖、中和兩店的現車與價格，並用 LINE 預約賞車。" if cars else "BMW 原廠認證與精選二手車差別及保固說明。" + empty,
+        "BMW 原廠認證中古車與精選二手車",
+        "比較認證與精選的保固，再看內湖、中和兩店的現車與價格。" if cars else empty,
         body, faq)
 
 
@@ -816,42 +1216,46 @@ def _guide_series(series, intro, extra_title, extra_html, model=None):
     if model:
         cars = sorted(
             [c for c in snap["cars"]
-             if str(c.get("model_name") or "").startswith(model)],
-            key=lambda c: float(c.get("price") or 0))
+             if str(c.get("model_name") or "").startswith(model)
+             and _safe_float(c.get("price")) is not None],
+            key=lambda c: _safe_float(c.get("price")))
     else:
         cars = _series_cars(snap, series)
     updated = html.escape(str(snap.get("fetched_at") or "")[:10])
     rng = _price_range(cars)
+    if cars:
+        stock_line = f"<p>內湖、中和兩店目前共有 <b>{len(cars)} 台</b> {series}，價格 {rng} 萬：</p>"
+        meta = (f"台北依鎔德內湖、中和兩店共有 {len(cars)} 台 BMW {series} 中古車，價格 {rng} 萬。"
+                "逐台比較年份、里程與認證別，找陳廷睿預約賞車。")
+        lead = f"內湖、中和兩店共 {len(cars)} 台 {series} 現車，價格 {rng} 萬。點選車款就能查看所在分店。"
+        cta_label = f"看 {series} 現車"
+    else:
+        stock_line = (f"<p>台北依鎔德內湖、中和兩店目前暫無 {series} 現車。{series} 中古車行情主要差在"
+                      "年份、里程和認證別；用「預約找車」留下條件，有符合的新車上架"
+                      "我會主動通知你，也可以先看其他現車。</p>")
+        meta = (f"BMW {series} 中古車行情說明：台北依鎔德內湖、中和兩店目前暫無 {series} 現車，"
+                "可預約找車，有符合的新車上架主動通知；價格依年份、里程、認證別而定。")
+        lead = f"內湖、中和兩店目前暫無 {series} 現車。留下找車條件，兩店有合適的車就通知你。"
+        cta_label = "看全部現車"
     body = f"""
 <section class="card"><h2>BMW {series} 中古車現在多少錢？</h2>
 <p>{intro}</p>
-<p>目前台北鎔德有 <b>{len(cars)} 台</b> {series}，價格 {rng} 萬：</p>
+{stock_line}
 <table><thead><tr><th>車款</th><th>價格</th><th>里程</th><th>認證別</th></tr></thead>
 <tbody>{_car_rows(cars)}</tbody></table>
 <p class="updated">資料更新：{updated}。點車名看照片與詳情，售出／收訂即時反映。</p></section>
 <section class="card"><h2>{extra_title}</h2>{extra_html}
 <p>找不到想要的年份或顏色？用站上的「預約找車」留下條件，有符合的新車上架我會主動通知你。</p></section>
-{_cta([(f"看 {series} 現車", "/#cats", ""), ("預約找車", "/#alert", "ghost"),
-        (f"LINE 問 {series}", _LINE_URL, "line")])}
+{_cta([(cta_label, "/#cats", ""), ("預約找車", "/#alert", "ghost"),
+        (f"LINE 問 {series}", _guide_line_url(f" BMW {series} 現車"), "line")])}
 """
-    faq = [
-        (f"BMW {series} 中古車現在多少錢？",
-         f"目前台北鎔德有 {len(cars)} 台 {series}，價格區間 {rng} 萬，年份、里程與認證別逐台列在本頁，資料更新日期標示清楚。"),
-        (f"{series} 可以貸款或換購嗎？",
-         "可以。先用站上車貸試算抓月付預算，換購可先免費估愛車價格，再談差額。"),
-        ("賞車地點在哪裡？",
-         "台北市內湖區行善路 48 巷 15 號。建議先 LINE 跟陳廷睿約時間，確認車還在再過來。"),
-    ]
-    faq_html = "".join(f"<h3>{html.escape(q)}</h3><p>{html.escape(a)}</p>"
-                       for q, a in faq)
-    body += f'<section class="card faq"><h2>常見問題</h2>{faq_html}</section>'
     return _guide_page(
         f"/guide/{series.lower()}",
-        f"BMW {series} 中古車價格行情｜台北鎔德現車年份里程對照 — 陳廷睿",
-        f"BMW {series} 中古車目前價格區間 {rng} 萬，台北鎔德 {len(cars)} 台真實車源的年份、里程、認證別逐台列出，資料更新日期標示清楚。",
+        f"BMW {series} 中古車價格行情｜台北依鎔德內湖、中和雙店｜陳廷睿",
+        meta,
         f"BMW {series} 中古車價格行情",
-        f"台北鎔德 {len(cars)} 台 {series} 現車，{rng} 萬，年份里程逐台對照。",
-        body, faq)
+        lead,
+        body)
 
 
 @app.route("/guide/x3")
@@ -921,26 +1325,15 @@ def guide_loan():
 <li><b>利率不是固定的</b>：實際利率依個人信用條件和車齡核定，試算結果是幫你抓預算用，不是核貸承諾。</li>
 </ul>
 <p>先用試算工具抓出你舒服的月付範圍，再回頭挑車，順序對了，買車壓力小很多。需要我幫你依個人條件確認利率和期數，LINE 告訴我預算和想看的車就好。</p></section>
-{_cta([("打開車貸試算", "/#loan", ""), ("LINE 問貸款", _LINE_URL, "line")])}
+{_cta([("打開車貸試算", "/#loan", ""), ("LINE 問貸款", _guide_line_url("中古車貸款條件"), "line")])}
 """
-    faq = [
-        ("中古車貸款利率多少？",
-         "實際利率依個人信用條件和車齡核定，試算工具是幫你抓預算，不是核貸承諾。LINE 告訴我預算，我幫你確認。"),
-        ("可以全額貸款嗎？",
-         "依個人條件和車輛核定，頭期款多一點通常核貸更穩、月付也更低。"),
-        ("有換購嗎？",
-         "有。先免費估你的愛車價格，再談換購差額，不用先決定買不買。"),
-    ]
-    faq_html = "".join(f"<h3>{html.escape(q)}</h3><p>{html.escape(a)}</p>"
-                       for q, a in faq)
-    body += f'<section class="card faq"><h2>常見問題</h2>{faq_html}</section>'
     return _guide_page(
         "/guide/loan",
-        "BMW 中古車貸款試算｜月付怎麼算、利率要注意什麼 — 陳廷睿",
-        "中古車貸款月付試算方式、期數和頭期款的影響，用站上計算機先抓預算，再 LINE 確認你的個人條件。",
+        "BMW 中古車貸款試算｜台北依鎔德內湖、中和雙店｜陳廷睿",
+        "先試算月付金額，看期數和頭期款如何影響預算，再找陳廷睿比較台北依鎔德內湖、中和兩店的 BMW 中古車。",
         "BMW 中古車貸款試算",
-        "月付怎麼算、期數和頭期款怎麼抓，先算清楚再挑車。",
-        body, faq)
+        "先算月付、期數和頭期款，再從內湖、中和兩店挑選符合預算的車。",
+        body)
 
 
 # LINE/社群分享預覽圖與網站圖示（官方 LINE 頭像同款）
@@ -949,6 +1342,8 @@ _AVATAR_PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAoAAAAKACAIAAACDr150AAEA
 
 @app.route("/favicon.png")
 @app.route("/favicon.ico")
+@app.route("/apple-touch-icon.png")
+@app.route("/apple-touch-icon-precomposed.png")
 @app.route("/og.png")
 def avatar_image():
     resp = Response(_AVATAR_PNG, mimetype="image/png")
@@ -966,6 +1361,9 @@ def robots():
     if PUBLIC_LAUNCH:
         body = (
             "User-agent: *\nAllow: /\n"
+            "User-agent: OAI-SearchBot\nAllow: /\n"
+            "User-agent: Claude-SearchBot\nAllow: /\n"
+            "User-agent: PerplexityBot\nAllow: /\n"
             "User-agent: GPTBot\nDisallow: /\n"
             "User-agent: CCBot\nDisallow: /\n"
             "User-agent: ClaudeBot\nDisallow: /\n"
@@ -984,7 +1382,7 @@ def sitemap():
     if not PUBLIC_LAUNCH:
         return Response("Not Found", status=404, mimetype="text/plain")
     snap = _get_snapshot()
-    lastmod = html.escape(str(snap.get("fetched_at") or "")[:10])
+    lastmod = html.escape(snap.get("fetched_at", "")[:10])
     urls = ["/", "/guide/bmw-certified", "/guide/x3", "/guide/x5",
             "/guide/320i", "/guide/520i", "/guide/x1", "/guide/i4",
             "/guide/loan"]
@@ -994,7 +1392,7 @@ def sitemap():
         '<?xml version="1.0" encoding="UTF-8"?>'
         '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
         + "".join(
-            f"<url><loc>{html.escape(SITE_URL + u)}</loc>"
+            f"<url><loc>{SITE_URL}{u}</loc>"
             + (f"<lastmod>{lastmod}</lastmod>" if lastmod else "")
             + "</url>"
             for u in urls)
@@ -1003,6 +1401,49 @@ def sitemap():
     resp = Response(body, mimetype="application/xml")
     resp.headers["Cache-Control"] = "public, max-age=3600"
     return resp
+
+
+# --- 變體網址 301 導向正式版（Search Console 404 修正）---
+# 指南尾斜線、/index.html、把首頁錨點打成路徑的變體，導回正式網址；
+# 未知路徑仍維持 404，不全導首頁（避免 soft-404 傷 SEO）。
+def _redirect301(path):
+    qs = request.query_string.decode("utf-8", "ignore")
+    if qs:
+        if "#" in path:
+            base, frag = path.split("#", 1)
+            path = f"{base}?{qs}#{frag}"
+        else:
+            path = f"{path}?{qs}"
+    resp = redirect(path, code=301)
+    resp.headers["Cache-Control"] = "public, max-age=86400"
+    return resp
+
+
+@app.route("/index.html")
+def redirect_index_html():
+    return _redirect301("/")
+
+
+@app.route("/guide/bmw-certified/")
+@app.route("/guide/x3/")
+@app.route("/guide/x5/")
+@app.route("/guide/320i/")
+@app.route("/guide/520i/")
+@app.route("/guide/x1/")
+@app.route("/guide/i4/")
+@app.route("/guide/loan/")
+def redirect_guide_trailing_slash():
+    return _redirect301(request.path.rstrip("/"))
+
+
+@app.route("/about")
+@app.route("/faq")
+@app.route("/loan")
+@app.route("/estimate")
+@app.route("/preview")
+@app.route("/alert")
+def redirect_anchor_path():
+    return _redirect301(f"/#{request.path.strip('/')}")
 
 
 @app.errorhandler(404)
