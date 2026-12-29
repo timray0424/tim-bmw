@@ -1020,6 +1020,10 @@ def car_detail(car_id):
         _w_date = None
     if _w_date is not None and _w_date >= datetime.now(_TAIPEI).date():
         specs.append(("原廠保固（新車三年保固）", "到 " + _w_date.isoformat().replace("-", ".")))
+    elif c.get("authtype") == 2:
+        specs.append(("原廠保固", "一年無限里程保固（新領牌日起算）"))
+    else:
+        specs.append(("原廠保固", "三個月五千公里保固（新領牌日起算）"))
     rows = "".join(f'<tr><th scope="row">{heading}</th><td>{html.escape(str(value or "—"))}</td></tr>'
                    for heading, value in specs)
 
