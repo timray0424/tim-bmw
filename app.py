@@ -401,10 +401,11 @@ def _home_html():
     index.html 佔位為中性文案，快照異常時退回中性文案，不露過期數字、不 500。"""
     try:
         snap = _get_snapshot()
-        cars = snap.get("cars") or []
-        fetched = str(snap.get("fetched_at") or "")[:10]
-        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", fetched):
-            fetched = ""
+        cars = snap["cars"]
+        stamp = _parse_stamp(snap.get("fetched_at"))
+        if not isinstance(cars, list) or stamp is None:
+            return _HTML
+        fetched = stamp[2].isoformat()
         by_series = {}
         for c in cars:
             by_series.setdefault(str(c.get("series_name") or ""), []).append(c)
@@ -425,11 +426,11 @@ def _home_html():
 
         out = _HTML.replace('<span id="catTotal">多</span>',
                             f'<span id="catTotal">{len(cars)}</span>', 1)
-        if fetched:
-            out = out.replace('<span id="upd">每日更新</span>',
-                              f'<span id="upd">{fetched}</span>', 1)
-            out = out.replace('<span id="updNew">每日更新</span>',
-                              f'<span id="updNew">{fetched}</span>', 1)
+        out = out.replace('<b id="statTotal">—</b>', f'<b id="statTotal">{len(cars)}</b>', 1)
+        out = out.replace('>看全部現車</button>', f'>看全部 {len(cars)} 台</button>', 1)
+        for key in ("upd", "updNew"):
+            out = out.replace(f'<span id="{key}">每日更新</span>',
+                              f'<span id="{key}">{fetched}</span>', 1)
         out = re.sub(r'data-series="([^"]+)"[^>]*>.*?<span class="meta">看現車</span>',
                      _meta, out, flags=re.S)
         return out
@@ -1004,7 +1005,7 @@ def car_detail(car_id):
     specs = [
         ("出廠年月", _car_year_month(year, c.get("fac_month"))),
         ("首次領牌年月", _car_year_month(c.get("lic_year"), c.get("lic_month"))),
-        ("排氣量", f"{displacement} cc" if displacement not in (None, "") else "—"),
+        ("排氣量", f"{displacement} cc" if displacement else "—"),
         ("變速箱", c.get("transmission")),
         ("引擎", c.get("model_engine")),
         ("車色", c.get("color_name")),
@@ -1014,7 +1015,7 @@ def car_detail(car_id):
     ]
     _w = _load_warranty().get(str(c.get("no") or ""))
     try:
-        _w_date = date.fromisoformat(str(_w)) if _w else None
+        _w_date = date.fromisoformat(_w) if isinstance(_w, str) and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", _w) else None
     except ValueError:
         _w_date = None
     if _w_date is not None and _w_date >= datetime.now(_TAIPEI).date():
@@ -1096,6 +1097,16 @@ def guide_certified():
     ]
     faq_html = "".join(f"<h3>{html.escape(q)}</h3><p>{html.escape(a)}</p>"
                        for q, a in faq)
+    empty = "目前台北鎔德暫無現車，可預約找車，有符合條件的車上架就通知你。"
+    if cars:
+        rng = _price_range(cars)
+        price = f"，價格 {rng} 萬" if rng != "—" else ""
+        stock_line = (f"<p>目前台北鎔德共有 <b>{len(cars)} 台</b> BMW 中古車，原廠認證 {cert} 台、精選二手 {selected} 台{price}。"
+                      "1 系列到 X 系列、電動 i 系列都有，點下面按鈕就能看全部現車和每一台的照片、里程、價格。</p>")
+        stock_cta = ("看目前現車", "/#cats", "")
+    else:
+        stock_line = f"<p>{empty}</p>"
+        stock_cta = ("預約找車", "/#alert", "")
     body = f"""
 <section class="card"><h2>先分清「原廠認證」和「精選二手」</h2>
 <p>很多人第一次看 BMW 中古車，會被這兩個名詞搞混，其實差別不難懂：</p>
@@ -1103,20 +1114,20 @@ def guide_certified():
 <p><b>精選二手</b>：車況經過檢查，價格通常比同年份認證車更親民，保固條件和認證車不同。適合預算優先、願意自己多做一點功課的人，買之前我一樣會把車況和保固條件講清楚。</p>
 <p>兩種沒有絕對好壞，差別在你願意為「安心」多付多少。看車時我會把同預算的認證車和精選車一起攤開比給你看，你再決定。</p></section>
 <section class="card"><h2>目前鎔德現車</h2>
-<p>目前台北鎔德共有 <b>{len(cars)} 台</b> BMW 中古車，原廠認證 {cert} 台、精選二手 {selected} 台{"，價格 " + _price_range(cars) + " 萬" if cars else "，目前暫無現車"}。1 系列到 X 系列、電動 i 系列都有，點下面按鈕就能看全部現車和每一台的照片、里程、價格。</p>
+{stock_line}
 <p class="updated">資料更新：{updated}（車輛售出或收訂後會即時更新）</p></section>
 <section class="card"><h2>賞車地點</h2>
 <p>台北市內湖區行善路 48 巷 15 號（鎔德）。建議先用 LINE 跟我約時間，我先把你想看的車準備好、確認還在不在，免得白跑一趟。</p>
 <p>我是陳廷睿，台北鎔德 BMW 原廠認證中古車銷售顧問，2021 年 12 月入職至今。買車前有任何問題，先 LINE 問我，不用急著決定。</p></section>
-{_cta([("看目前現車", "/#cats", ""), ("LINE 問廷睿", _LINE_URL, "line")])}
+{_cta([stock_cta, ("LINE 問廷睿", _LINE_URL, "line")])}
 <section class="card faq"><h2>常見問題</h2>{faq_html}</section>
 """
     return _guide_page(
         "/guide/bmw-certified",
         "台北 BMW 原廠認證中古車｜鎔德現車、保固與價格說明 — 陳廷睿",
-        "台北內湖鎔德 BMW 原廠認證中古車銷售顧問陳廷睿，說明原廠認證與精選二手車的差別、保固怎麼算、目前現車幾台多少錢起，賞車在內湖行善路，先 LINE 約時間。",
+        "台北內湖鎔德 BMW 原廠認證中古車銷售顧問陳廷睿，說明原廠認證與精選二手車的差別、保固怎麼算、目前現車幾台多少錢起，賞車在內湖行善路，先 LINE 約時間。" if cars else "BMW 原廠認證與精選二手車差別及保固說明。" + empty,
         "台北 BMW 原廠認證中古車",
-        "認證與精選差在哪、保固怎麼算、目前現車多少錢，一次講清楚。",
+        "認證與精選差在哪、保固怎麼算、目前現車多少錢，一次講清楚。" if cars else empty,
         body, faq)
 
 
