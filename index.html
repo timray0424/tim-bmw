@@ -468,17 +468,17 @@ body.entry-revealing header .tag{animation-delay:.55s}body.entry-revealing heade
 </style></head><body>
 <dialog id="entry-overlay" aria-label="台北依鎔德賞車入口">
 <div class="entry-scene">
-<img class="entry-bg" data-src="/assets/entry-scene-closed.webp" alt="BMW Premium Selection 牆面前銀黑雙色 BMW 7 系列"><div class="entry-bigword" aria-hidden="true"><span>B</span><span>M</span><span>W</span></div><div class="entry-shade"></div>
-<img class="entry-carlayer entry-closedcar" data-src="/assets/entry-scene-closed-car-dark2.webp" alt="" aria-hidden="true">
-<img class="entry-carlayer entry-closedcar entry-brightcar" data-src="/assets/entry-scene-closed-car-lit.webp" alt="" aria-hidden="true"><div class="entry-glow" aria-hidden="true">
-<img class="entry-grille-line" data-src="/assets/entry-glow-grille-line.png" alt="">
-<img class="entry-drl entry-drl-white" data-src="/assets/entry-glow-drl-white-tight.png" alt=""><i class="entry-floor"></i></div></div>
+<img class="entry-bg" data-src="/assets/entry-scene-closed-v2.webp" alt="BMW Premium Selection 牆面前銀黑雙色 BMW 7 系列"><div class="entry-bigword" aria-hidden="true"><span>B</span><span>M</span><span>W</span></div><div class="entry-shade"></div>
+<img class="entry-carlayer entry-closedcar" data-src="/assets/entry-scene-closed-car-dark2-v2.webp" alt="" aria-hidden="true">
+<img class="entry-carlayer entry-closedcar entry-brightcar" data-src="/assets/entry-scene-closed-car-lit-v2.webp" alt="" aria-hidden="true"><div class="entry-glow" aria-hidden="true">
+<img class="entry-grille-line" data-src="/assets/entry-glow-grille-line-v2.png" alt="">
+<img class="entry-drl entry-drl-white" data-src="/assets/entry-glow-drl-white-tight-v2.png" alt=""><i class="entry-floor"></i></div></div>
 <div class="entry-panel">
 <div class="entry-brand"><b>台北依鎔德</b><span>內湖・中和</span></div>
 <div class="entry-hero"><div class="entry-line"></div>
 <p class="entry-sub">BMW 原廠認證中古車，實車實價、里程保證。先看車，再慢慢挑。</p>
 <button class="entry-cta" id="entry-start" type="button">開始賞車 <span aria-hidden="true">→</span></button></div>
-<div class="entry-foot">陳廷睿｜BMW 原廠認證中古車銷售顧問</div>
+<div class="entry-foot">陳廷睿｜BMW 原廠認證中古車銷售顧問 · 入口 v2</div>
 </div>
 <div class="entry-veil" aria-hidden="true"></div>
 </dialog>
@@ -1196,7 +1196,7 @@ document.addEventListener('click',function(e){var p=document.getElementById('bot
 (() => {
  const overlay = document.getElementById('entry-overlay');
  const skip = matchMedia('(max-width:820px), (prefers-reduced-motion:reduce)');
- if (skip.matches || location.hash || location.search || !overlay.showModal) {
+ if (skip.matches || !overlay.showModal) {
    overlay.remove();
    return;
  }
