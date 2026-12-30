@@ -455,9 +455,15 @@ html:has(#entry-overlay[open]){overflow:hidden}
 .entry-cta{margin-top:34px;display:inline-flex;align-items:center;gap:16px;background:var(--entry-gold);color:#151310;border:0;padding:18px 34px;font-size:18px;font-weight:700;letter-spacing:.14em;cursor:pointer;opacity:0;animation:entry-fade .9s 1s forwards;transition:transform .35s,background .35s}
 .entry-cta:hover{transform:translateY(-3px);background:#cbb07a}.entry-cta:focus-visible{outline:3px solid var(--entry-paper);outline-offset:4px}
 .entry-foot{color:#cfc8b8;font-size:14px;letter-spacing:.08em}
-.entry-wipe{position:fixed;inset:0;z-index:9;display:grid;grid-template-columns:repeat(5,1fr);pointer-events:none}
-.entry-wipe i{background:var(--entry-gold);transform:scaleY(0);transform-origin:bottom;transition:transform .65s cubic-bezier(.7,0,.2,1)}
-.entry-leaving .entry-wipe i{transform:scaleY(1)}.entry-leaving .entry-wipe i:nth-child(2){transition-delay:.07s}.entry-leaving .entry-wipe i:nth-child(3){transition-delay:.14s}.entry-leaving .entry-wipe i:nth-child(4){transition-delay:.21s}.entry-leaving .entry-wipe i:nth-child(5){transition-delay:.28s}
+.entry-veil{position:absolute;inset:0;z-index:9;pointer-events:none;opacity:0;background:linear-gradient(180deg,#2a241c 0%,#8a7350 34%,#d9c6a3 62%,#f4f1ea 100%);transition:opacity 1.15s cubic-bezier(.4,0,.2,1)}
+#entry-overlay{transition:opacity .9s cubic-bezier(.4,0,.2,1)}
+.entry-scene,.entry-panel{transition:opacity 1.15s cubic-bezier(.4,0,.2,1),filter 1.15s ease,transform 1.3s cubic-bezier(.25,.7,.25,1)}
+.entry-leaving .entry-scene{animation:none;opacity:0;filter:brightness(1.12) saturate(.92) sepia(.18);transform:translate(-50.8%,-49.2%) scale(1.34)}
+.entry-leaving .entry-panel{opacity:0;transform:translateY(14px)}
+.entry-leaving .entry-veil{opacity:1}
+body.entry-revealing header .tag,body.entry-revealing header h1,body.entry-revealing header .hero-claim,body.entry-revealing header p,body.entry-revealing header .mainnav,body.entry-revealing #cats{opacity:0;transform:translateY(26px);animation:entry-homeIn .95s cubic-bezier(.2,.8,.25,1) forwards}
+body.entry-revealing header .tag{animation-delay:.55s}body.entry-revealing header h1{animation-delay:.7s}body.entry-revealing header .hero-claim{animation-delay:.85s}body.entry-revealing header p{animation-delay:1s}body.entry-revealing header .mainnav{animation-delay:1.15s}body.entry-revealing #cats{animation-delay:1.3s}
+@keyframes entry-homeIn{to{opacity:1;transform:none}}
 /* entry-end */
 </style></head><body>
 <dialog id="entry-overlay" aria-label="台北依鎔德賞車入口">
@@ -474,7 +480,7 @@ html:has(#entry-overlay[open]){overflow:hidden}
 <button class="entry-cta" id="entry-start" type="button">開始賞車 <span aria-hidden="true">→</span></button></div>
 <div class="entry-foot">陳廷睿｜BMW 原廠認證中古車銷售顧問</div>
 </div>
-<div class="entry-wipe" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+<div class="entry-veil" aria-hidden="true"></div>
 </dialog>
 
 <header><div class="wrap"><div class="tag">BMW PREMIUM SELECTION</div>
@@ -1195,12 +1201,13 @@ document.addEventListener('click',function(e){var p=document.getElementById('bot
    return;
  }
  const start = document.getElementById('entry-start');
- let wipeTimer, exitTimer;
+ let leaveTimer, exitTimer, revealTimer;
  function finish() {
-   clearTimeout(wipeTimer);
-   clearTimeout(exitTimer);
+   clearTimeout(leaveTimer);
+   clearTimeout(exitTimer); clearTimeout(revealTimer);
    skip.removeEventListener('change', finish);
    window.removeEventListener('hashchange', finish);
+   setTimeout(()=>document.body.classList.remove('entry-revealing'),2600);
    overlay.close();
    overlay.remove();
    if (!location.hash) window.scrollTo({top:0, behavior:'instant'});
@@ -1213,8 +1220,8 @@ document.addEventListener('click',function(e){var p=document.getElementById('bot
  start.addEventListener('click', () => {
    start.disabled = true;
    overlay.classList.add('entry-lights-on');
-   wipeTimer = setTimeout(() => overlay.classList.add('entry-leaving'), 1550);
-   exitTimer = setTimeout(finish, 2600);
+   leaveTimer = setTimeout(() => { overlay.classList.add('entry-leaving'); document.body.classList.add('entry-revealing'); }, 1350);
+   exitTimer = setTimeout(finish, 2500);
  }, {once:true});
 })();
 </script>
