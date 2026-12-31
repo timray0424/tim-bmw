@@ -348,6 +348,8 @@ def _client_ip():
 @app.before_request
 def _guard():
     path = request.path
+    if path == "/llms.txt" and not PUBLIC_LAUNCH:
+        return Response("Not Found", status=404, mimetype="text/plain")
     if path == "/healthz":
         return None
     # /api/import* 自帶 token 驗證，不走預覽密碼與爬蟲 UA 擋（推送腳本非瀏覽器），
@@ -1377,25 +1379,57 @@ def robots():
     return resp
 
 
+# 依 12/30 依鎔德雙店版指南，12/31 prod-merged135 另修訂認證頁合併說明。
+GUIDE_LASTMOD = "2026-12-30"
+CERTIFIED_LASTMOD = "2026-12-31"
+GUIDE_LINKS = {
+    "/guide/bmw-certified": "BMW 原廠認證中古車",
+    "/guide/x3": "X3", "/guide/x5": "X5", "/guide/320i": "320i",
+    "/guide/520i": "520i", "/guide/x1": "X1", "/guide/i4": "i4",
+    "/guide/loan": "中古車貸款試算",
+}
+
+
+@app.route("/llms.txt")
+def llms_txt():
+    # 非公開版由 before_request 在預覽密碼驗證前回覆 404。
+    guides = "".join(f"- [{label}]({SITE_URL}{path})\n"
+                     for path, label in GUIDE_LINKS.items())
+    body = f"""# 台北依鎔德｜內湖、中和 BMW 原廠認證中古車｜陳廷睿
+
+> 查詢內湖、中和兩店現車、價格與車輛規格，預約賞車。
+
+- [現車首頁]({SITE_URL}/)
+- [網站地圖]({SITE_URL}/sitemap.xml)
+
+## 購車指南
+{guides}
+## 聯絡陳廷睿
+- [LINE @bmw.tim]({_LINE_URL})
+- 行動電話 0975-827-922
+"""
+    return Response(body, mimetype="text/plain")
+
+
 @app.route("/sitemap.xml")
 def sitemap():
     if not PUBLIC_LAUNCH:
         return Response("Not Found", status=404, mimetype="text/plain")
     snap = _get_snapshot()
     lastmod = html.escape(snap.get("fetched_at", "")[:10])
-    urls = ["/", "/guide/bmw-certified", "/guide/x3", "/guide/x5",
-            "/guide/320i", "/guide/520i", "/guide/x1", "/guide/i4",
-            "/guide/loan"]
-    urls.extend(f"/car/{car_id}" for c in snap["cars"]
+    urls = [("/", lastmod)]
+    urls.extend((path, CERTIFIED_LASTMOD if path == "/guide/bmw-certified" else GUIDE_LASTMOD)
+                for path in GUIDE_LINKS)
+    urls.extend((f"/car/{car_id}", lastmod) for c in snap["cars"]
                 if (car_id := _car_id(c)) is not None)
     body = (
         '<?xml version="1.0" encoding="UTF-8"?>'
         '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
         + "".join(
             f"<url><loc>{SITE_URL}{u}</loc>"
-            + (f"<lastmod>{lastmod}</lastmod>" if lastmod else "")
+            + (f"<lastmod>{modified}</lastmod>" if modified else "")
             + "</url>"
-            for u in urls)
+            for u, modified in urls)
         + "</urlset>"
     )
     resp = Response(body, mimetype="application/xml")
