@@ -32,9 +32,12 @@ import threading
 import time
 from collections import OrderedDict, deque
 from datetime import date, datetime, timedelta, timezone
+from functools import lru_cache
+from http.client import HTTPException
 from ipaddress import ip_address
 from pathlib import Path
 from urllib.parse import quote
+from urllib.request import HTTPRedirectHandler, build_opener
 
 from flask import Flask, Response, jsonify, redirect, request
 
@@ -45,6 +48,8 @@ IMPORT_TOKEN = os.environ.get("IMPORT_TOKEN", "")
 
 _INDEX = Path(__file__).with_name("index.html")
 _HTML = _INDEX.read_text(encoding="utf-8")
+_DEALER_IDS = {key: url for url, key in re.findall(
+    r'"@id"\s*:\s*"([^"]*#(neihu|zhonghe))"', _HTML)}
 # 預覽模式在 <head> 注入 noindex；正式上線不注入（可被收錄）
 if not PUBLIC_LAUNCH and "noindex" not in _HTML:
     _HTML = _HTML.replace(
@@ -1020,6 +1025,51 @@ def _car_year_month(year, month):
     return f"{year} 年 {month} 月" if month else f"{year} 年"
 
 
+def _og_path(car):
+    photos = car.get("photos")
+    path = photos[0] if photos else None
+    if (isinstance(path, str) and ".." not in path
+            and re.fullmatch(r"/uploads/[A-Za-z0-9_./-]+[.](?i:jpe?g|png|webp)", path)):
+        return path
+    return None
+
+
+class _NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
+
+
+_og_opener = build_opener(_NoRedirect)
+_OG_LIMIT = 5 * 1024 * 1024
+
+
+@lru_cache(maxsize=16)
+def _fetch_og(car_id, path):
+    with _og_opener.open("https://bps.bmw.com.tw" + path, timeout=8) as upstream:
+        mime = upstream.headers.get_content_type()
+        if upstream.status != 200 or mime not in ("image/jpeg", "image/png", "image/webp"):
+            raise ValueError("invalid image response")
+        data = upstream.read(_OG_LIMIT + 1)
+        if not data or len(data) > _OG_LIMIT:
+            raise ValueError("invalid image size")
+        return data, mime
+
+
+@app.route("/car/<int:car_id>/og.jpg")
+def car_og(car_id):
+    car = next((c for c in _get_snapshot()["cars"] if _car_id(c) == car_id), {})
+    path = _og_path(car)
+    if not path:
+        return redirect("/og.png")
+    try:
+        data, mime = _fetch_og(car_id, path)
+    except (OSError, HTTPException, ValueError):
+        return redirect("/og.png")
+    resp = Response(data, mimetype=mime)
+    resp.headers["Cache-Control"] = "private, no-store" if PREVIEW_PASSWORD else "public, max-age=86400"
+    return resp
+
+
 @app.route("/car/<int:car_id>")
 def car_detail(car_id):
     snap = _get_snapshot()
@@ -1053,6 +1103,7 @@ def car_detail(car_id):
     title = f"{label} {price_text}｜{branch} BMW 原廠認證中古車 陳廷睿"
     description = f"{label}｜年份 {year or '未提供'}，{mileage_text}，{price_text}。所在分店為「{branch}」。內湖、中和兩店的車都可找陳廷睿預約賞車。"
 
+    og_image = f"{canonical}/og.jpg" if _og_path(c) else f"{SITE_URL}/og.png"
     paths = c.get("photos")
     if not isinstance(paths, list):
         paths = []
@@ -1108,22 +1159,53 @@ def car_detail(car_id):
     actions = _cta([("LINE 問同款" if reserved else "LINE 預約賞車", line_url, "line"),
                     ("回首頁", "/", "ghost")])
 
+    related = ""
+    matches = [other for other in snap["cars"] if c.get("model_name")
+               and other.get("model_name") == c["model_name"]
+               and _car_id(other) not in (None, car_id)]
+    for other in sorted(matches, key=_is_reserved)[:4]:
+        amount = _car_number(other.get("price"))
+        cost = f"{_fmt_num(amount)}萬" if amount is not None else "價格請洽詢"
+        related += f'<p><a href="/car/{_car_id(other)}">{html.escape(_car_label(other))} {cost}</a></p>'
+    if related:
+        related = f'<section class="card"><h2>同車系車輛</h2>{related}</section>'
+
+    fragment = "neihu" if "內湖" in branch else "zhonghe"
+    dealer = {"@id": _DEALER_IDS.get(fragment, f"{SITE_URL}/#{fragment}")}
     offer = {
         "@type": "Offer",
         "url": canonical,
         "priceCurrency": "TWD",
         "availability": f"https://schema.org/{'SoldOut' if reserved else 'InStock'}",
-        "seller": {"@type": "Person", "name": "陳廷睿", "worksFor": _DEALER_ORG},
-        "availableAtOrFrom": {"@type": "AutoDealer", "name": branch},
+        "seller": dealer, "availableAtOrFrom": dealer,
     }
     if price is not None:
         offer["price"] = round(price * 10000, 2)
     vehicle = {
         "@context": "https://schema.org", "@type": "Vehicle", "name": label,
+        "@id": canonical + "#vehicle", "description": description,
+        "itemCondition": "https://schema.org/UsedCondition",
         "brand": {"@type": "Brand", "name": "BMW"},
         "model": c.get("model_name") or "", "vehicleModelDate": str(year),
         "color": c.get("color_name") or "", "offers": offer,
     }
+    engine = (c.get("model_engine") or "").strip().lower()
+    model = (c.get("model_name") or "").strip()
+    if "柴油" in engine or "diesel" in engine:
+        vehicle["fuelType"] = "Diesel"
+    elif "汽油" in engine or engine in ("gasoline", "petrol"):
+        vehicle["fuelType"] = "Gasoline"
+    elif engine in ("純電", "電動", "electric", "bev") or re.match(r"^i(?:[3457]|X)", model, re.I):
+        vehicle["fuelType"] = "Electric"
+    elif not engine and re.search(r"\d{2}[di]\b", model, re.I):
+        vehicle["fuelType"] = "Diesel" if re.search(r"\d{2}d\b", model, re.I) else "Gasoline"
+    if c.get("transmission"):
+        vehicle["vehicleTransmission"] = c["transmission"]
+    if displacement:
+        vehicle["vehicleEngine"] = {
+            "@type": "EngineSpecification",
+            "engineDisplacement": {"@type": "QuantitativeValue", "value": displacement, "unitCode": "CMQ"},
+        }
     if mileage is not None:
         vehicle["mileageFromOdometer"] = {
             "@type": "QuantitativeValue", "value": mileage, "unitCode": "KMT", "unitText": "km",
@@ -1132,8 +1214,13 @@ def car_detail(car_id):
         vehicle["image"] = photos[0]
     # JSON-LD 在 script 內，轉義 < 以保留原值並防止結束標籤跳出 script。
     vehicle_ld = json.dumps(vehicle, ensure_ascii=False).replace("<", "\\u003c")
-    image_meta = f'<meta property="og:image" content="{html.escape(photos[0])}">' if photos else ""
-    twitter_card = "summary_large_image" if photos else "summary"
+    breadcrumb_ld = json.dumps({
+        "@context": "https://schema.org", "@type": "BreadcrumbList",
+        "itemListElement": [
+            {"@type": "ListItem", "position": 1, "name": "首頁", "item": SITE_URL + "/"},
+            {"@type": "ListItem", "position": 2, "name": "車輛詳情", "item": canonical},
+        ],
+    }, ensure_ascii=False)
 
     doc = f"""<!DOCTYPE html><html lang="zh-Hant"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -1142,15 +1229,23 @@ def car_detail(car_id):
 <meta property="og:site_name" content="{_SITE_NAME}">
 <meta property="og:type" content="website"><meta property="og:title" content="{html.escape(title)}">
 <meta property="og:description" content="{html.escape(description)}">
-<meta property="og:url" content="{html.escape(canonical)}">{image_meta}
-<meta name="twitter:card" content="{twitter_card}">
+<meta property="og:url" content="{html.escape(canonical)}">
+<meta property="og:image" content="{og_image}">
+<meta property="og:image:alt" content="{html.escape(label)}">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="{og_image}">
+<script type="application/ld+json">{breadcrumb_ld}</script>
 {_GA}<style>{_GUIDE_CSS}{_CAR_CSS}</style><script type="application/ld+json">{vehicle_ld}</script></head><body>
-<header><div class="wrap"><div class="kicker">{html.escape(branch)} BMW・車輛詳情</div>
+<header><div class="wrap"><nav class="kicker" aria-label="麵包屑"><a href="/" style="color:inherit">首頁</a> / 車輛詳情</nav>
+<div class="kicker">{html.escape(branch)} BMW・車輛詳情</div>
 <h1>{html.escape(label)}</h1><p class="car-summary"><strong class="car-price">{html.escape(price_text)}</strong>
 <span>{html.escape(mileage_text)}</span><span class="tag{status_class}">{status}</span></p></div></header>
 <main><div class="wrap">{gallery}
 <section class="card"><h2>車輛規格</h2><table class="car-specs"><tbody>{rows}</tbody></table></section>
-{actions}</div></main>
+{actions}
+{related}
+<section class="card"><a href="/guide/bmw-certified">原廠認證中古車</a>・<a href="/guide/loan">貸款試算指南</a></section>
+</div></main>
 <footer><div class="wrap">{_CONTACT_FOOTER}</div></footer>
 {_CAR_GALLERY_JS if photos else ''}</body></html>"""
     resp = Response(doc, mimetype="text/html")
